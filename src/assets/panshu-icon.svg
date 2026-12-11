@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="0 0 160 160" fill="none" role="img" aria-labelledby="title">
+  <title id="title">磐枢图标</title>
+  <g transform="translate(8 8)">
+    <path fill-rule="evenodd" d="M72 0 134.354 36v72L72 144 9.646 108V36L72 0Z m0 25 40.703 23.5v47L72 119 31.297 95.5v-47L72 25Z" fill="#132D46"/>
+    <path d="m72 25 40.703 23.5v25L91.05 86V61L72 50V25Z" fill="#12B8A6"/>
+    <path d="m72 61 19.053 11v22L72 105 52.947 94V72L72 61Z" fill="#12B8A6"/>
+    <path d="M61 94h22v50H61V94Z" fill="#132D46"/>
+    <path d="m72 74 7.794 4.5v9L72 92l-7.794-4.5v-9L72 74Z" fill="#132D46"/>
+  </g>
+</svg>

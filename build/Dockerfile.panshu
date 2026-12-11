@@ -1,0 +1,39 @@
+# Panshu Console build and runtime use the current official Node Alpine image.
+# The original Console copyright and GNU AGPL license remain applicable.
+ARG NODE_IMAGE=node:alpine
+FROM ${NODE_IMAGE} AS toolchain
+RUN npm install --global yarn@1.22.22
+
+FROM toolchain AS builder
+WORKDIR /kubesphere
+ENV CYPRESS_INSTALL_BINARY=0 HUSKY_SKIP_INSTALL=1
+COPY package.json yarn.lock ./
+RUN --mount=type=cache,target=/usr/local/share/.cache/yarn \
+    yarn install --frozen-lockfile --ignore-scripts --ignore-engines --non-interactive \
+      --registry https://registry.npmjs.org --network-timeout 120000
+COPY . .
+# Webpack 4 loaders still use MD4 for build-cache keys. Limit compatibility
+# to this build command; the runtime does not enable legacy OpenSSL providers.
+RUN NODE_OPTIONS=--openssl-legacy-provider yarn build
+RUN mkdir -p /out/server && \
+    cp -R dist /out/ && \
+    cp -R server/locales server/public server/views server/sample server/config.yaml /out/server/ && \
+    cp package.json LICENSE /out/ && \
+    tar --exclude='./.git' --exclude='./node_modules' --exclude='./dist' --exclude='./out' \
+      --exclude='./.cache' -czf /out/server/public/panshu-console-source.tar.gz . && \
+    sed -i 's|sourceUrl: ""|sourceUrl: /public/panshu-console-source.tar.gz|' /out/server/config.yaml
+
+FROM ${NODE_IMAGE}
+LABEL org.opencontainers.image.title="Panshu Console" \
+      org.opencontainers.image.version="1.0.0" \
+      org.opencontainers.image.licenses="AGPL-3.0-or-later"
+RUN adduser -D -g kubesphere -u 1002 kubesphere && \
+    mkdir -p /opt/kubesphere/console && \
+    chown -R kubesphere:kubesphere /opt/kubesphere/console
+WORKDIR /opt/kubesphere/console
+COPY --from=builder --chown=kubesphere:kubesphere /out/ ./
+RUN mv dist/server.js server/server.js
+ENV NODE_ENV=production
+USER kubesphere
+EXPOSE 8000
+CMD ["npm", "run", "serve"]

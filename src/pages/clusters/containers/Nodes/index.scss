@@ -1,0 +1,86 @@
+@import '~scss/variables';
+
+.taints {
+  display: inline-block;
+  min-width: 20px;
+  height: 20px;
+  margin-left: 8px;
+  padding: 0 6px;
+  line-height: 20px;
+  border-radius: 2px;
+  box-shadow: 0 4px 8px 0 rgba(36, 46, 66, 0.2);
+  background-color: $dark-color08;
+  text-align: center;
+  font-weight: bold;
+  color: $white;
+  cursor: pointer;
+
+  &:hover {
+    box-shadow: none;
+  }
+}
+
+.overview {
+  display: flex;
+
+  & > div {
+    min-width: 220px;
+  }
+}
+
+.resource {
+  & > span {
+    display: inline-block;
+    vertical-align: middle;
+  }
+
+  :global .kubed-icon-dark {
+    color: #fff;
+    fill: #ea4641;
+  }
+}
+
+
+.acceleratorList {
+  display: grid;
+  gap: 4px;
+}
+
+.acceleratorUsage {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.acceleratorRing {
+  display: inline-grid;
+  flex: 0 0 34px;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border-radius: 50%;
+  background: conic-gradient(#3867ec var(--used), #e3e9ef 0);
+  font-size: 9px;
+  font-weight: 600;
+
+  &[data-full='true'] {
+    background: conic-gradient(#df3d44 var(--used), #e3e9ef 0);
+  }
+
+  > span {
+    display: inline-grid;
+    width: 28px;
+    height: 28px;
+    place-items: center;
+    border-radius: 50%;
+    background: #fff;
+  }
+}
+
+.acceleratorUnavailable {
+  color: #66748a;
+  white-space: nowrap;
+}

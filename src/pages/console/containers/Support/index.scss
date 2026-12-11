@@ -1,0 +1,41 @@
+@import '~scss/variables';
+
+// Modified for Panshu branding on 2026-12-07.
+.layout {
+  padding: 24px;
+}
+
+.wrapper {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 32px;
+  border-radius: 4px;
+  background: $white;
+
+  h1 {
+    margin: 20px 0 12px;
+    font-size: 20px;
+  }
+
+  p {
+    margin-top: 12px;
+    line-height: 1.8;
+  }
+}
+
+.logo {
+  width: 200px;
+  height: 80px;
+  object-fit: contain;
+}
+
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px;
+  margin: 24px 0;
+
+  a {
+    color: $blue;
+  }
+}
