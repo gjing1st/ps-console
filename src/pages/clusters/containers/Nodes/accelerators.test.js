@@ -16,6 +16,10 @@
  * along with KubeSphere Console.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+import React from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+
+import { AcceleratorAllocation, AcceleratorMemory } from './AcceleratorCells'
 import { getAccelerators, getAcceleratorMemory } from './accelerators'
 
 const series = (node, value) => ({
@@ -49,4 +53,28 @@ test('reads partitioned instances and ignores malformed annotations', () => {
     getAccelerators({ annotations: { [key]: JSON.stringify([resource]) } })
   ).toEqual([resource])
   expect(getAccelerators({ annotations: { [key]: '{}broken' } })).toEqual([])
+})
+
+test('renders allocated cards and missing telemetry independently', () => {
+  const node = {
+    name: 'node1',
+    annotations: {
+      'node.kubesphere.io/accelerators': JSON.stringify([
+        {
+          resource: 'nvidia.com/gpu',
+          kind: 'GPU',
+          allocated: 2,
+          allocatable: 4,
+        },
+      ]),
+    },
+  }
+  const allocation = renderToStaticMarkup(<AcceleratorAllocation node={node} />)
+  expect(allocation).toContain('50%')
+  expect(allocation).toContain('2/4')
+  const memory = renderToStaticMarkup(
+    <AcceleratorMemory node={node} metrics={{}} />
+  )
+  expect(memory).toContain('NODE_ACCELERATOR_UNCOLLECTED')
+  expect(memory).not.toContain('0%')
 })
