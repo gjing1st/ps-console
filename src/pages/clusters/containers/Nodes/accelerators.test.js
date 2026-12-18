@@ -86,6 +86,7 @@ test('renders allocated cards and missing telemetry independently', () => {
 test('shows GPU and NPU model labels once and omits unrelated labels', () => {
   const node = {
     labels: {
+      gpu_type: 'RTX_4090',
       GPU: 'RTX_4090',
       'nvidia.com/gpu.product': 'RTX_4090',
       NPU: 'Ascend_910C',
@@ -97,6 +98,7 @@ test('shows GPU and NPU model labels once and omits unrelated labels', () => {
   expect(markup).toContain('>GPU=RTX_4090<')
   expect(markup).toContain('>NPU=Ascend_910C<')
   expect(markup).toContain('nvidia.com/gpu.product=RTX_4090')
+  expect(markup).toContain('gpu_type=RTX_4090')
   expect(markup).not.toContain('test-zone')
   expect(markup).not.toContain('gpu.present')
   expect(markup.match(/>GPU=RTX_4090</g)).toHaveLength(1)

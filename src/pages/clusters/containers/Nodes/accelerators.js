@@ -29,7 +29,7 @@ export const acceleratorMetrics = Object.values(memoryMetrics).reduce(
 export const getAcceleratorLabels = ({ labels = {} }) => {
   const models = new Map()
   Object.entries(labels || {}).forEach(([key, value]) => {
-    const name = key.split('/').pop()
+    const name = key.split('/').pop().replace(/^gpu_type$/i, 'gpu')
     const match = /^(gpu|npu)(?:[.-](?:product|model))?$/i.exec(name)
     if (
       !match ||
