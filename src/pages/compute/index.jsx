@@ -6,6 +6,7 @@ import NodeStore from 'stores/node'
 import NodeMonitoring from 'stores/monitoring/node'
 import { computeNodes, readDevices } from './data'
 import { Overview, Nodes, Devices } from './Views'
+import { Inspection, Quotas } from './Operations'
 import Scheduling from './Scheduling'
 import styles from './index.scss'
 
@@ -16,6 +17,8 @@ const tabs = {
   pools: '资源池',
   inventory: '设备管理',
   tasks: '算力任务',
+  quotas: '项目配额',
+  inspection: '集群巡检',
 }
 
 export default function Compute({ match, history, location }) {
@@ -114,97 +117,131 @@ function Center({ clusters, cluster, section, history, location }) {
   const nodeFilter = new URLSearchParams(location.search).get('node') || ''
   return (
     <main className={styles.center}>
-      <div className={styles.head}>
-        <h1>
-          <Icon name="cluster" size={32} />
+      <aside className={styles.rail}>
+        <div className={styles.brand}>
+          <Icon name="cluster" size={26} />
           算力中心
-        </h1>
-        <select
-          aria-label="选择集群"
-          value={cluster}
-          onChange={event =>
-            history.push(`/compute/${event.target.value}/${section}`)
-          }
-        >
-          {clusters.map(name => (
-            <option key={name}>{name}</option>
-          ))}
-        </select>
-        <span>
-          {snapshot &&
-            `${snapshot.time.toLocaleTimeString()} 更新 · 每 ${interval} 秒刷新`}
-        </span>
-        <button disabled={busy} onClick={() => setRefresh(refresh + 1)}>
-          <Icon name="refresh" size={16} />
-          刷新
-        </button>
-      </div>
-      <nav>
-        {Object.entries(tabs).map(([key, title]) => (
-          <Link
-            key={key}
-            aria-current={key === section ? 'page' : undefined}
-            to={`${base}/${key}`}
-          >
-            {title}
-          </Link>
-        ))}
-      </nav>
-      {error ? (
-        <div role="alert" className={styles.empty}>
-          {error}
         </div>
-      ) : !snapshot ? (
-        <div className={styles.empty}>正在读取算力资源…</div>
-      ) : (
-        <>
-          {!snapshot.monitor && (
-            <div role="alert" className={styles.warning}>
-              无法读取设备监控，请检查监控服务和查看权限。
+        <nav aria-label="算力中心">
+          {Object.entries({
+            资源管理: ['overview', 'nodes', 'inventory', 'pools', 'quotas'],
+            任务管理: ['tasks'],
+            监控与运维: ['devices', 'inspection'],
+          }).map(([label, keys]) => (
+            <div key={label}>
+              <small>{label}</small>
+              {keys.map(key => (
+                <Link
+                  key={key}
+                  aria-current={key === section ? 'page' : undefined}
+                  to={`${base}/${key}`}
+                >
+                  {tabs[key]}
+                </Link>
+              ))}
             </div>
-          )}
-          {['pools', 'inventory', 'tasks'].includes(section) ? (
-            <Scheduling
-              key={section}
-              {...{ section, cluster, nodes, base, project, setProject }}
-              time={snapshot.time}
-              refresh={() => setRefresh(x => x + 1)}
-            />
-          ) : !nodes.length ? (
-            <div className={styles.empty}>
-              当前集群未发现 GPU 或
-              NPU。请检查设备插件是否已注册资源，以及监控采集是否已启用。
-            </div>
-          ) : (
-            <>
-              {section === 'overview' && (
-                <Overview
-                  cluster={cluster}
-                  time={snapshot.time}
-                  nodes={nodes}
-                  base={base}
-                />
-              )}
-              {section === 'nodes' && <Nodes nodes={nodes} base={base} />}
-              {section === 'devices' && (
-                <Devices
-                  nodes={nodes}
-                  filter={nodeFilter}
-                  cluster={cluster}
-                  time={snapshot.time}
-                  onFilter={value =>
-                    history.push(
-                      `${base}/devices${
-                        value ? `?node=${encodeURIComponent(value)}` : ''
-                      }`
-                    )
-                  }
-                />
-              )}
-            </>
-          )}
-        </>
-      )}
+          ))}
+        </nav>
+      </aside>
+      <div className={styles.content}>
+        <div className={styles.head}>
+          <h1>{tabs[section]}</h1>
+          <select
+            aria-label="选择集群"
+            value={cluster}
+            onChange={event =>
+              history.push(`/compute/${event.target.value}/${section}`)
+            }
+          >
+            {clusters.map(name => (
+              <option key={name}>{name}</option>
+            ))}
+          </select>
+          <span>
+            {snapshot &&
+              `${snapshot.time.toLocaleTimeString()} 更新 · 每 ${interval} 秒刷新`}
+          </span>
+          <button disabled={busy} onClick={() => setRefresh(refresh + 1)}>
+            <Icon name="refresh" size={16} />
+            刷新
+          </button>
+        </div>
+        {section === 'inspection' ? (
+          <Inspection cluster={cluster} time={snapshot?.time} nodes={nodes} />
+        ) : section === 'quotas' ? (
+          <Quotas
+            cluster={cluster}
+            time={snapshot?.time}
+            refresh={() => setRefresh(x => x + 1)}
+            nodes={nodes}
+          />
+        ) : error && !snapshot ? (
+          <div role="alert" className={styles.empty}>
+            {error}
+          </div>
+        ) : !snapshot ? (
+          <div className={styles.empty}>正在读取算力资源…</div>
+        ) : (
+          <>
+            {error && (
+              <div role="alert" className={styles.warning}>
+                {error} 当前显示上次成功获取的数据。
+              </div>
+            )}
+            {!snapshot.monitor && (
+              <div role="alert" className={styles.warning}>
+                无法读取设备监控，请检查监控服务和查看权限。
+              </div>
+            )}
+            {['pools', 'inventory', 'tasks'].includes(section) ? (
+              <Scheduling
+                key={section}
+                {...{ section, cluster, nodes, base, project, setProject }}
+                time={snapshot.time}
+                refresh={() => setRefresh(x => x + 1)}
+              />
+            ) : !nodes.length ? (
+              <div className={styles.empty}>
+                当前集群未发现 GPU 或
+                NPU。请检查设备插件是否已注册资源，以及监控采集是否已启用。
+              </div>
+            ) : (
+              <>
+                {section === 'overview' && (
+                  <Overview
+                    cluster={cluster}
+                    time={snapshot.time}
+                    nodes={nodes}
+                    base={base}
+                  />
+                )}
+                {section === 'nodes' && <Nodes nodes={nodes} base={base} />}
+                {section === 'devices' && (
+                  <Devices
+                    nodes={nodes}
+                    filter={nodeFilter}
+                    cluster={cluster}
+                    time={snapshot.time}
+                    device={new URLSearchParams(location.search).get('device')}
+                    onFilter={(value, device) =>
+                      history.push(
+                        `${base}/devices${
+                          value || device
+                            ? `?${new URLSearchParams({
+                                ...(value ? { node: value } : {}),
+                                ...(device ? { device } : {}),
+                              }).toString()}`
+                            : ''
+                        }`
+                      )
+                    }
+                  />
+                )}
+              </>
+            )}
+          </>
+        )}
+      </div>
     </main>
   )
 }

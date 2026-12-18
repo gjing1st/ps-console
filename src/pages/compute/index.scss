@@ -85,8 +85,12 @@
       opacity: 0.5;
     }
   }
-  max-width: 1600px;
+  max-width: 1800px;
   margin: 0 auto;
+  display: grid;
+  grid-template-columns: 196px minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
   padding: 24px 32px 40px;
   color: #242e42;
   font-size: 13px;
@@ -140,25 +144,136 @@
   button:disabled {
     opacity: 0.6;
   }
-  nav {
-    gap: 26px;
-    margin: 18px 0;
-    border-bottom: 1px solid #d7dfe7;
+  .rail {
+    position: sticky;
+    top: 80px;
+    padding: 12px;
+    border-radius: 9px;
+    background: white;
+    box-shadow: 0 2px 5px rgba(35, 55, 80, 0.06);
+    .brand {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      font-weight: 600;
+      font-size: 16px;
+      padding: 12px 10px 18px;
+      border-bottom: 1px solid #e6edf5;
+    }
+    nav {
+      display: block;
+      margin: 0;
+      padding-bottom: 6px;
+    }
+    small {
+      margin: 19px 12px 5px;
+    }
+    a {
+      display: block;
+      border-radius: 5px;
+      font-size: 14px;
+      padding: 10px 14px;
+      color: #45536b;
+      margin-bottom: 2px;
+      font-weight: 500;
+    }
+    a:hover {
+      background: #f4f8fb;
+    }
+    a[aria-current] {
+      background: #e6faf1;
+      color: #007657;
+      box-shadow: inset 3px 0 #00a971;
+      font-weight: 600;
+    }
   }
-  a,
-  td button {
-    color: #007e5c;
-    font-weight: 600;
+  .content {
+    min-width: 0;
   }
-  nav a {
-    padding: 10px 2px;
-    font-size: 14px;
-    color: #52627a;
-    border-bottom: 3px solid transparent;
+  .head {
+    margin: 4px 0 20px;
+    flex-wrap: wrap;
   }
-  nav a[aria-current] {
-    color: #007e5c;
-    border-color: #00a971;
+  .summary {
+    display: flex;
+    gap: 22px;
+    align-items: center;
+    flex-wrap: wrap;
+    background: #f6f9fc;
+    border-radius: 6px;
+    padding: 16px;
+  }
+  .summary b {
+    font-size: 18px;
+    margin-left: 5px;
+  }
+  .fault {
+    color: #bc302f;
+  }
+  .caution {
+    color: #9f5907;
+  }
+  .schedule .fields input[type='checkbox'] {
+    width: 16px;
+    height: 16px;
+    vertical-align: middle;
+    accent-color: #008a64;
+  }
+  .schedule summary {
+    color: #007452;
+    cursor: pointer;
+    padding: 8px 0;
+  }
+  textarea {
+    border: 1px solid #ccd5df;
+    border-radius: 5px;
+    min-height: 65px;
+    padding: 9px;
+    font-weight: 400;
+    resize: vertical;
+  }
+  .code {
+    display: block;
+    width: 100%;
+    height: 320px;
+    overflow: auto;
+    white-space: pre-wrap;
+    word-break: break-all;
+    margin: 12px 0;
+    padding: 16px;
+    background: #1e293b;
+    color: #edf5ff;
+    border-radius: 6px;
+    font: 13px/1.6 monospace;
+  }
+  h3 {
+    margin: 16px 0 6px;
+  }
+  @media (max-width: 1000px) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+    padding: 14px;
+    .rail {
+      position: static;
+      padding: 8px;
+    }
+    .rail .brand,
+    .rail small {
+      display: none;
+    }
+    .rail nav,
+    .rail nav > div {
+      display: flex;
+      gap: 4px;
+      padding: 0;
+    }
+    .rail a {
+      padding: 9px;
+    }
+    .head span {
+      order: 4;
+      width: 100%;
+    }
   }
   section,
   .empty {
@@ -244,7 +359,7 @@
     small {
       margin-top: 4px;
     }
-    @media (max-width: 1180px) {
+    @media (max-width: 1390px) {
       grid-template-columns: repeat(3, minmax(0, 1fr));
     }
     @media (max-width: 620px) {
@@ -342,4 +457,37 @@
 }
 .legend span + span {
   color: #4878cf;
+}
+.confirm {
+  margin: auto;
+  border: 0;
+  color: #223249;
+  border-radius: 10px;
+  width: min(420px, 92vw);
+  padding: 24px;
+  text-align: right;
+  box-shadow: 0 12px 36px rgba(22, 40, 64, 0.22);
+  &::backdrop {
+    background: rgba(20, 32, 52, 0.42);
+  }
+  p {
+    text-align: left;
+    font-size: 15px;
+    margin: 0 0 24px;
+    overflow-wrap: anywhere;
+  }
+  button {
+    background: #fff;
+    border: 1px solid #cad5dd;
+    border-radius: 5px;
+    color: #324456;
+    padding: 8px 18px;
+    margin-left: 10px;
+    cursor: pointer;
+  }
+  button:last-child {
+    background: #007b5c;
+    color: white;
+    border-color: #007b5c;
+  }
 }

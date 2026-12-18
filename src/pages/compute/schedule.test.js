@@ -47,3 +47,37 @@ test('whole cards are requested and limited, with pool and model constraints', (
     expect(spec.nodeName).toBeUndefined()
   }
 })
+
+test('waits only for requests possible on one node and generates training settings', () => {
+  const [option] = choices([node, node], 'a')
+  const base = {
+    ...form,
+    count: 2,
+    queue: true,
+    cpu: '2',
+    memory: '8Gi',
+    shm: '1Gi',
+    claim: 'data',
+    mount: '/data',
+    env: 'TOKEN=a=b',
+    secret: 'pull',
+    deadline: '300',
+    node: 'gpu1',
+  }
+  const pod = workload(base, option).spec.template.spec
+  expect(pod.volumes[1].emptyDir).toEqual({
+    medium: 'Memory',
+    sizeLimit: '1Gi',
+  })
+  expect(pod.containers[0].env).toEqual([{ name: 'TOKEN', value: 'a=b' }])
+  expect(pod.containers[0].resources.requests).toEqual({
+    cpu: '2',
+    memory: '8Gi',
+    'nvidia.com/gpu': '2',
+  })
+  expect(pod.activeDeadlineSeconds).toBe(300)
+  expect(pod.nodeSelector['kubernetes.io/hostname']).toBe('gpu1')
+  expect(() => workload({ ...base, count: 3 }, option)).toThrow()
+  expect(() => workload({ ...base, mount: 'data' }, option)).toThrow()
+  expect(() => workload({ ...base, env: 'broken' }, option)).toThrow()
+})

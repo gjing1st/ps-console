@@ -61,6 +61,57 @@ test('opens compute overview, nodes and selected card history through the actual
     get: jest.fn(async (url, params) => {
       if (url.includes('resources.kubesphere.io')) return { items: [item] }
       if (params.start) return { results: [] }
+      if (url.endsWith('/inspections'))
+        return {
+          time: new Date(),
+          nodes: [{ name: 'node1', kernel: '5.4.0' }],
+          pods: 4,
+          items: [{ level: 'warning', target: 'node1', check: '磁盘压力' }],
+        }
+      if (url.endsWith('/assignments/node1'))
+        return {
+          at: new Date(),
+          kubelet: true,
+          nvidia: true,
+          allocations: [
+            { uuid: 'abc', namespace: 'demo', pod: 'train', container: 'main' },
+          ],
+          processes: [
+            { uuid: 'abc', pid: 111, name: 'python3' },
+            { uuid: 'other', pid: 222, name: 'hidden-process' },
+          ],
+        }
+      if (url.endsWith('/quotas'))
+        return {
+          items: [
+            {
+              project: 'research',
+              hard: { 'nvidia.com/gpu': 4 },
+              used: { 'nvidia.com/gpu': 2 },
+            },
+          ],
+        }
+      if (url.endsWith('/pools'))
+        return { items: [{ name: 'pool1', enabled: true }] }
+      if (url.endsWith('/tasks'))
+        return {
+          items: [
+            {
+              uid: 'podid',
+              namespace: 'ai',
+              name: 'run1',
+              containers: ['worker'],
+              resources: { 'nvidia.com/gpu': 1 },
+            },
+          ],
+        }
+      if (url.endsWith('/pods/run1'))
+        return {
+          metadata: { uid: 'podid' },
+          spec: { containers: [] },
+          status: { phase: 'Running' },
+        }
+      if (url.endsWith('/pods/run1/log')) return 'training started'
       return { results: [sample('device_gpu_utilization', gpu, '25')] }
     }),
   }
@@ -103,6 +154,31 @@ test('opens compute overview, nodes and selected card history through the actual
     expect(root.textContent).toContain('GPU · 1 / 2')
     await follow('单卡监控 →')
     expect(root.textContent).toContain('GPU-0')
+    expect(root.textContent).toContain('demo / train / main')
+    expect(root.textContent).toContain('python3')
+    expect(root.textContent).not.toContain('hidden-process')
+    expect(root.textContent).toContain('来源待确认')
+    await follow('集群巡检')
+    expect(root.textContent).toContain('磁盘压力')
+    expect(root.textContent).toContain('5.4.0')
+    await follow('项目配额')
+    expect(root.textContent).toContain('research')
+    expect(root.textContent).toContain('2 / 4')
+    await follow('算力任务')
+    const click = async title => {
+      await act(async () => {
+        Array.from(root.querySelectorAll('button'))
+          .find(b => b.textContent === title)
+          .click()
+        await settle()
+      })
+    }
+    await click('run1')
+    await click('日志')
+    expect(root.textContent).toContain('training started')
+    expect(root.querySelector('a[href*="/terminal/"]').href).toContain(
+      '/projects/ai/pods/run1/containers/worker'
+    )
     expect(
       request.get.mock.calls.some(
         ([url, params]) =>

@@ -7,9 +7,18 @@ import {
   dns,
   endpoint,
   managedKey,
+  publishService,
   wholeResource,
   workload,
 } from './schedule'
+import {
+  Options,
+  Controls,
+  TaskDetail,
+  ensurePool,
+  WorkloadHistory,
+} from './TaskTools'
+import confirmAction from './confirmAction'
 import styles from './index.scss'
 
 const blank = { name: '', title: '', enabled: true }
@@ -46,7 +55,17 @@ function Pools({ pools, nodes, run, api, busy }) {
       const data = await call(
         edit.version ? 'put' : 'post',
         `${api}/pools${edit.version ? `/${edit.name}` : ''}`,
-        edit
+        {
+          ...edit,
+          projects:
+            edit.projectText === undefined
+              ? edit.projects
+              : edit.projectText.split(/[,，\s]+/).filter(Boolean),
+          workspaces:
+            edit.workspaceText === undefined
+              ? edit.workspaces
+              : edit.workspaceText.split(/[,，\s]+/).filter(Boolean),
+        }
       )
       setSelected(data.name)
       setEdit(null)
@@ -102,6 +121,43 @@ function Pools({ pools, nodes, run, api, busy }) {
                 <option value="false">暂停</option>
               </select>
             </label>
+            <label>
+              授权项目
+              <input
+                placeholder="多个项目以逗号分隔"
+                value={edit.projectText ?? edit.projects?.join(',') ?? ''}
+                onChange={e =>
+                  setEdit({ ...edit, projectText: e.target.value })
+                }
+              />
+            </label>
+            <label>
+              授权企业空间
+              <input
+                placeholder="多个空间以逗号分隔"
+                value={edit.workspaceText ?? edit.workspaces?.join(',') ?? ''}
+                onChange={e =>
+                  setEdit({ ...edit, workspaceText: e.target.value })
+                }
+              />
+            </label>
+            <label>
+              单 Pod 卡数上限
+              <input
+                type="number"
+                min="0"
+                step="1"
+                value={edit.maxCards || ''}
+                placeholder="0 表示不限制"
+                onChange={e =>
+                  setEdit({ ...edit, maxCards: Number(e.target.value) })
+                }
+              />
+            </label>
+            <small className={styles.wide}>
+              授权项目或所属企业空间匹配任一项即可使用，两项都留空则允许所有项目。严格限制原生
+              Pod 需启用资源池准入，状态见项目配额。
+            </small>
             <div className={styles.actions}>
               <button disabled={busy} className={styles.primary}>
                 保存资源池
@@ -143,7 +199,16 @@ function Pools({ pools, nodes, run, api, busy }) {
                       </button>
                       {p.title && <small>{p.name}</small>}
                     </td>
-                    <td>{p.enabled ? '允许' : '已暂停'}</td>
+                    <td>
+                      {p.enabled ? '允许' : '已暂停'}
+                      <small>
+                        {[
+                          ...(p.projects || []),
+                          ...(p.workspaces || []).map(x => `空间 ${x}`),
+                        ].join('、') || '全部项目'}
+                        {p.maxCards > 0 ? ` · 每 Pod ≤ ${p.maxCards} 卡` : ''}
+                      </small>
+                    </td>
                     <td>{group.length}</td>
                     <td>
                       {[...new Set(group.map(n => n.model))].join('、') || '—'}
@@ -161,8 +226,10 @@ function Pools({ pools, nodes, run, api, busy }) {
                         <button onClick={() => setEdit(p)}>编辑</button>
                         <button
                           disabled={busy || !!group.length}
-                          onClick={() =>
-                            window.confirm(`确认删除空资源池 ${p.name}？`) &&
+                          onClick={async () =>
+                            (await confirmAction(
+                              `确认删除空资源池 ${p.name}？`
+                            )) &&
                             run(
                               () => call('delete', `${api}/pools/${p.name}`),
                               '资源池已删除'
@@ -248,8 +315,8 @@ function Pools({ pools, nodes, run, api, busy }) {
               </span>
               <button
                 disabled={busy}
-                onClick={() =>
-                  window.confirm(`确认移出节点 ${n.name}？`) &&
+                onClick={async () =>
+                  (await confirmAction(`确认移出节点 ${n.name}？`)) &&
                   run(
                     () => call('delete', `${path}/nodes/${n.name}`),
                     '节点已移出'
@@ -312,7 +379,9 @@ function Inventory({ nodes, tasks, base }) {
                 <tr key={c.id}>
                   <td>
                     <Link
-                      to={`${base}/devices?node=${encodeURIComponent(n.name)}`}
+                      to={`${base}/devices?node=${encodeURIComponent(
+                        n.name
+                      )}&device=${encodeURIComponent(c.id)}`}
                     >
                       {c.name}
                     </Link>
@@ -372,7 +441,6 @@ function Tasks({
   busy,
   time,
   base,
-  api,
   project,
   setProject,
 }) {
@@ -380,13 +448,61 @@ function Tasks({
     ...initial,
     namespace: project || initial.namespace,
   })
+  const [search, setSearch] = useState('')
+  const visible = tasks.filter(t =>
+    [t.name, t.node, t.namespace, t.pool, status[t.status], t.status]
+      .join(' ')
+      .toLowerCase()
+      .includes(search.trim().toLowerCase())
+  )
+  const [detail, setDetail] = useState(null)
   const [creating, setCreating] = useState(false)
   const [managed, setManaged] = useState([])
   const [warning, setWarning] = useState('')
   const set = patch => setForm({ ...form, ...patch })
   const pool = pools.find(p => p.name === form.pool && p.enabled)
   const options = pool ? choices(nodes, form.pool) : []
+  const [access, setAccess] = useState(null)
+  useEffect(() => {
+    if (!creating || !dns.test(form.namespace) || form.namespace.length > 63)
+      return undefined
+    let active = true
+    const timer = setTimeout(
+      () =>
+        call('get', `${endpoint(cluster)}/pools`, { project: form.namespace })
+          .then(result => {
+            if (active)
+              setAccess({ project: form.namespace, pools: result.items })
+          })
+          .catch(() => {
+            if (active)
+              setAccess({ project: form.namespace, error: true, pools: [] })
+          }),
+      250
+    )
+    return () => {
+      active = false
+      clearTimeout(timer)
+    }
+  }, [cluster, creating, form.namespace, time])
+  const allowed = access?.project === form.namespace ? access.pools : []
+  const chosen = form.node
+    ? choices(
+        nodes.filter(n => n.hostname === form.node),
+        form.pool
+      ).find(o => o.id === form.option)
+    : null
   const option = options.find(o => o.id === form.option)
+  const limit =
+    option && allowed.some(p => p.name === form.pool)
+      ? Math.min(
+          form.queue ? option.capacity : option.max,
+          form.node
+            ? (form.queue ? chosen?.capacity : chosen?.max) || 0
+            : Infinity,
+          pool?.maxCards || Infinity
+        )
+      : 0
   useEffect(() => {
     let active = true
     setManaged(old => old.filter(m => m.namespace === project))
@@ -400,6 +516,7 @@ function Tasks({
             const res = await call('get', url, { labelSelector: managedKey })
             return res.items.map(item => ({
               kind,
+              object: item,
               url,
               namespace: project,
               deleting: !!item.metadata.deletionTimestamp,
@@ -407,6 +524,8 @@ function Tasks({
               uid: item.metadata.uid,
               finished: item.metadata.deletionTimestamp
                 ? '释放中'
+                : item.spec.suspend || item.spec.replicas === 0
+                ? '已停止'
                 : item.status?.succeeded
                 ? '已完成'
                 : item.status?.failed
@@ -437,29 +556,45 @@ function Tasks({
   function submit(e) {
     e.preventDefault()
     run(async () => {
-      const latest = await call('get', `${api}/pools`)
-      if (!latest.items.some(p => p.name === form.pool && p.enabled))
-        throw new Error('资源池已暂停或删除')
+      if (!dns.test(form.namespace) || form.namespace.length > 63)
+        throw new Error('项目名称无效')
+      const target = await ensurePool(cluster, form.namespace, form.pool)
+      if (target.maxCards && form.count > target.maxCards)
+        throw new Error('超过资源池单 Pod 卡数上限')
+      if (form.kind === 'Deployment' && form.expose && !form.port)
+        throw new Error('创建服务需要填写容器端口')
       const body = workload(form, option)
-      await call('post', endpoint(cluster, form.kind, form.namespace), body)
+      const created = await call(
+        'post',
+        endpoint(cluster, form.kind, form.namespace),
+        body
+      )
       setProject(form.namespace)
       setCreating(false)
       setForm({ ...initial, namespace: form.namespace })
+      try {
+        await publishService(cluster, form, created)
+      } catch (err) {
+        throw new Error(
+          `工作负载已创建，请检查 Service / Ingress，避免重复提交。${err?.message ||
+            ''}`
+        )
+      }
     }, '任务已提交，等待 Kubernetes 调度')
   }
   return (
     <>
       <section>
         <h2>
-          算力任务
+          {creating ? '创建算力任务' : '整卡任务'}
           <button
             className={styles.primary}
             onClick={() => {
               set({ namespace: project || form.namespace })
-              setCreating(true)
+              setCreating(!creating)
             }}
           >
-            ＋ 创建工作负载
+            {creating ? '收起表单' : '＋ 创建工作负载'}
           </button>
         </h2>
         {creating && (
@@ -468,11 +603,18 @@ function Tasks({
               <label>
                 工作负载类型
                 <select
-                  value={form.kind}
-                  onChange={e => set({ kind: e.target.value })}
+                  value={form.mode || form.kind}
+                  onChange={e =>
+                    set({
+                      mode: e.target.value,
+                      kind: e.target.value === 'Job' ? 'Job' : 'Deployment',
+                      expose: false,
+                    })
+                  }
                 >
-                  <option value="Job">Job · 批处理</option>
-                  <option value="Deployment">Deployment · 常驻服务</option>
+                  <option value="Job">训练任务 · Job</option>
+                  <option value="Deployment">推理服务 · Deployment</option>
+                  <option value="Development">开发环境 · Deployment</option>
                 </select>
               </label>
               <label>
@@ -481,7 +623,14 @@ function Tasks({
                   required
                   aria-label="命名空间"
                   value={form.namespace}
-                  onChange={e => set({ namespace: e.target.value })}
+                  onChange={e =>
+                    set({
+                      namespace: e.target.value,
+                      pool: '',
+                      option: '',
+                      node: '',
+                    })
+                  }
                 />
               </label>
               <label>
@@ -501,11 +650,24 @@ function Tasks({
                   aria-label="资源池"
                   value={pool?.name || ''}
                   onChange={e =>
-                    set({ pool: e.target.value, option: '', count: 1 })
+                    set({
+                      pool: e.target.value,
+                      option: '',
+                      node: '',
+                      count: 1,
+                    })
                   }
                 >
-                  <option value="">请选择</option>
-                  {pools
+                  <option value="">
+                    {access?.project !== form.namespace
+                      ? '请填写有效项目'
+                      : access.error
+                      ? '无法读取项目授权'
+                      : allowed.length
+                      ? '请选择'
+                      : '暂无获授权的资源池'}
+                  </option>
+                  {allowed
                     .filter(p => p.enabled)
                     .map(p => (
                       <option key={p.name} value={p.name}>
@@ -520,7 +682,9 @@ function Tasks({
                   required
                   aria-label="设备型号"
                   value={option?.id || ''}
-                  onChange={e => set({ option: e.target.value, count: 1 })}
+                  onChange={e =>
+                    set({ option: e.target.value, node: '', count: 1 })
+                  }
                 >
                   <option value="">请选择</option>
                   {options.map(o => (
@@ -538,7 +702,7 @@ function Tasks({
                   type="number"
                   min="1"
                   step="1"
-                  max={option?.max || 0}
+                  max={limit}
                   value={form.count}
                   onChange={e => set({ count: Number(e.target.value) })}
                 />
@@ -562,10 +726,11 @@ function Tasks({
                   onChange={e => set({ command: e.target.value })}
                 />
               </label>
+              <Options {...{ form, set, option, nodes }} />
             </div>
             <div className={styles.actions}>
               <button
-                disabled={busy || !option || option.max < form.count}
+                disabled={busy || !option || limit < form.count}
                 className={styles.primary}
               >
                 提交任务
@@ -574,14 +739,25 @@ function Tasks({
                 取消
               </button>
               {option ? (
-                `每个 Pod 最多 ${option.max} 卡 · 单副本 · ${option.resource}`
+                `单节点当前最多 ${option.max} 卡 · 此次上限 ${limit} 卡 · ${
+                  form.queue ? '资源不足时由 Kubernetes 等待调度' : '单副本'
+                }`
               ) : (
                 <Link to={`${base}/pools`}>管理资源池</Link>
               )}
             </div>
           </form>
         )}
-        <h3>正在申请或使用整卡的 Pod · {tasks.length}</h3>
+        <h2>
+          正在申请或使用整卡的 Pod · {visible.length}
+          <input
+            type="search"
+            placeholder="项目、Pod、节点、资源池或状态"
+            aria-label="筛选任务"
+            value={search}
+            onChange={e => setSearch(e.target.value)}
+          />
+        </h2>
         <table>
           <thead>
             <tr>
@@ -593,10 +769,13 @@ function Tasks({
             </tr>
           </thead>
           <tbody>
-            {tasks.map(t => (
+            {visible.map(t => (
               <tr key={`${t.namespace}/${t.name}`}>
                 <td>{t.namespace}</td>
-                <td>{t.name}</td>
+                <td>
+                  <button onClick={() => setDetail(t)}>{t.name}</button>
+                  <small>{new Date(t.created).toLocaleString()}</small>
+                </td>
                 <td>
                   {t.pool || nodes.find(n => n.name === t.node)?.pool || '—'}
                 </td>
@@ -610,14 +789,23 @@ function Tasks({
                 </td>
                 <td>
                   {status[t.status] || t.status}
+                  <small>{t.diagnosis}</small>
                   <small>{t.message}</small>
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
-        {!tasks.length && <p>暂无正在申请或使用整卡的 Pod</p>}
+        {!visible.length && <p>暂无匹配的整卡任务</p>}
       </section>
+      {detail && (
+        <TaskDetail
+          key={detail.uid}
+          task={tasks.find(t => t.uid === detail.uid) || detail}
+          {...{ cluster, base, time, nodes }}
+          close={() => setDetail(null)}
+        />
+      )}
       <section>
         <h2>
           由算力中心创建的工作负载
@@ -637,14 +825,23 @@ function Tasks({
         {managed.map(m => (
           <div className={styles.member} key={m.uid}>
             <b>{m.name}</b>
+            <small>
+              {
+                m.object.status?.conditions?.find(
+                  c => c.status === 'True' && c.type === 'ReplicaFailure'
+                )?.message
+              }
+            </small>
             <span>{m.kind}</span>
             <span>{m.finished}</span>
+            <WorkloadHistory item={m} {...{ cluster, time }} open={setDetail} />
+            <Controls item={m} {...{ cluster, busy, run }} />
             <button
               disabled={busy || m.deleting}
-              onClick={() =>
-                window.confirm(
+              onClick={async () =>
+                (await confirmAction(
                   `确认删除 ${project} 中的 ${m.kind} ${m.name} 及其 Pod？`
-                ) &&
+                )) &&
                 run(
                   () =>
                     call('delete', `${m.url}/${m.name}`, {
@@ -687,10 +884,15 @@ export default function Scheduling({
       call('get', `${api}/pools`),
       section === 'pools'
         ? Promise.resolve({ items: [] })
-        : call('get', `${api}/tasks`),
+        : call('get', `${api}/tasks`).catch(err => {
+            if (section === 'tasks' && err?.status === 403)
+              return { items: [], denied: true }
+            throw err
+          }),
     ])
       .then(([p, t]) => {
-        if (active) setData({ pools: p.items, tasks: t.items })
+        if (active)
+          setData({ pools: p.items, tasks: t.items, limited: t.denied })
       })
       .catch(err => {
         if (active) {
@@ -736,6 +938,11 @@ export default function Scheduling({
       {notice && (
         <div className={styles.notice} role="status">
           {notice}
+        </div>
+      )}
+      {data?.limited && (
+        <div className={styles.warning}>
+          无权查看集群所有任务，可在下方按项目查看授权的工作负载。
         </div>
       )}
       {data && (

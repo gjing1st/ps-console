@@ -74,6 +74,7 @@ export function computeNodes(items, devices) {
         name,
         deviceLabels: labels,
         driver: driver[0] ? driver.filter(Boolean).join('.') : null,
+        hostname: metadata.labels?.['kubernetes.io/hostname'],
         pool: metadata.labels?.['compute.panshu.io/pool'],
         model: metadata.labels?.['compute.panshu.io/model'],
         cards,

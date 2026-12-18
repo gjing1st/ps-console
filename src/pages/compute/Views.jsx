@@ -13,6 +13,7 @@ import NodeMonitoring from 'stores/monitoring/node'
 import { formatGiB } from '../clusters/containers/Nodes/accelerators'
 import { byKind, distribution, historyPoints, metrics } from './dashboard'
 import { totals, readDevices, trend } from './data'
+import Assignments from './Assignments'
 import styles from './index.scss'
 
 const unit = (value, suffix) =>
@@ -525,12 +526,11 @@ function CardTable({ cards, selected, onSelect }) {
   )
 }
 
-export function Devices({ nodes, filter, onFilter, cluster, time }) {
-  const [id, setId] = useState('')
+export function Devices({ nodes, filter, onFilter, cluster, time, device }) {
   const cards = nodes
     .filter(n => !filter || n.name === filter)
     .flatMap(n => n.cards)
-  const selected = cards.find(c => c.id === id) || cards[0]
+  const selected = device ? cards.find(c => c.id === device) : cards[0]
   return (
     <>
       <section>
@@ -548,16 +548,26 @@ export function Devices({ nodes, filter, onFilter, cluster, time }) {
           </select>
         </h2>
         <div className={styles.cardList}>
-          <CardTable cards={cards} selected={selected?.id} onSelect={setId} />
+          <CardTable
+            cards={cards}
+            selected={selected?.id}
+            onSelect={id => onFilter(filter, id)}
+          />
         </div>
       </section>
+      {device && !selected && (
+        <section>选中的设备未上报数据，请选择其他设备。</section>
+      )}
       {selected && (
-        <History
-          key={selected.id}
-          card={selected}
-          cluster={cluster}
-          time={time}
-        />
+        <>
+          <Assignments card={selected} cluster={cluster} time={time} />
+          <History
+            key={selected.id}
+            card={selected}
+            cluster={cluster}
+            time={time}
+          />
+        </>
       )}
     </>
   )
