@@ -6,9 +6,17 @@ import NodeStore from 'stores/node'
 import NodeMonitoring from 'stores/monitoring/node'
 import { computeNodes, readDevices } from './data'
 import { Overview, Nodes, Devices } from './Views'
+import Scheduling from './Scheduling'
 import styles from './index.scss'
 
-const tabs = { overview: '算力概览', nodes: '算力节点', devices: '单卡监控' }
+const tabs = {
+  overview: '算力概览',
+  nodes: '算力节点',
+  devices: '单卡监控',
+  pools: '资源池',
+  inventory: '设备管理',
+  tasks: '算力任务',
+}
 
 export default function Compute({ match, history, location }) {
   const [clusters, setClusters] = useState(null)
@@ -52,6 +60,8 @@ export default function Compute({ match, history, location }) {
 }
 
 function Center({ clusters, cluster, section, history, location }) {
+  const [project, setProject] = useState('')
+  const interval = section === 'tasks' ? 5 : 30
   const [snapshot, setSnapshot] = useState(null)
   const [busy, setBusy] = useState(false)
   const [refresh, setRefresh] = useState(0)
@@ -90,7 +100,7 @@ function Center({ clusters, cluster, section, history, location }) {
       } finally {
         if (active) {
           setBusy(false)
-          timer = setTimeout(load, 30000)
+          timer = setTimeout(load, interval * 1000)
         }
       }
     }
@@ -99,7 +109,7 @@ function Center({ clusters, cluster, section, history, location }) {
       active = false
       clearTimeout(timer)
     }
-  }, [cluster, refresh])
+  }, [cluster, refresh, interval])
   const nodes = snapshot?.nodes || []
   const nodeFilter = new URLSearchParams(location.search).get('node') || ''
   return (
@@ -122,7 +132,7 @@ function Center({ clusters, cluster, section, history, location }) {
         </select>
         <span>
           {snapshot &&
-            `${snapshot.time.toLocaleTimeString()} 更新 · 每 30 秒刷新`}
+            `${snapshot.time.toLocaleTimeString()} 更新 · 每 ${interval} 秒刷新`}
         </span>
         <button disabled={busy} onClick={() => setRefresh(refresh + 1)}>
           <Icon name="refresh" size={16} />
@@ -153,7 +163,14 @@ function Center({ clusters, cluster, section, history, location }) {
               无法读取设备监控，请检查监控服务和查看权限。
             </div>
           )}
-          {!nodes.length ? (
+          {['pools', 'inventory', 'tasks'].includes(section) ? (
+            <Scheduling
+              key={section}
+              {...{ section, cluster, nodes, base, project, setProject }}
+              time={snapshot.time}
+              refresh={() => setRefresh(x => x + 1)}
+            />
+          ) : !nodes.length ? (
             <div className={styles.empty}>
               当前集群未发现 GPU 或
               NPU。请检查设备插件是否已注册资源，以及监控采集是否已启用。

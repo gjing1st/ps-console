@@ -68,6 +68,8 @@ export function computeNodes(items, devices) {
       )
       return {
         name,
+        pool: metadata.labels?.['compute.panshu.io/pool'],
+        model: metadata.labels?.['compute.panshu.io/model'],
         cards,
         resources,
         ready,
@@ -78,7 +80,10 @@ export function computeNodes(items, devices) {
         ].join(' / '),
       }
     })
-    .filter(node => node.resources.length || node.cards.length || node.models)
+    .filter(
+      node =>
+        node.pool || node.resources.length || node.cards.length || node.models
+    )
 }
 
 export function totals(resources) {
