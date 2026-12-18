@@ -11,7 +11,8 @@ import {
 } from 'recharts'
 import NodeMonitoring from 'stores/monitoring/node'
 import { formatGiB } from '../clusters/containers/Nodes/accelerators'
-import { average, totals, readDevices, trend } from './data'
+import { byKind, distribution, historyPoints, metrics } from './dashboard'
+import { totals, readDevices, trend } from './data'
 import styles from './index.scss'
 
 const unit = (value, suffix) =>
@@ -47,111 +48,339 @@ function Allocation({ resources }) {
   ))
 }
 
-export function Overview({ nodes, base }) {
-  const cards = nodes.flatMap(n => n.cards)
-  const resources = nodes.flatMap(n => n.resources)
-  const groups = new Map()
-  resources.forEach(r => {
-    const key = r.resource + (r.partitioned ? ' · 份额' : ' · 整卡')
-    if (!groups.has(key)) groups.set(key, [])
-    groups.get(key).push(r)
-  })
-  const stats = [
-    ['就绪节点', `${nodes.filter(n => n.ready).length} / ${nodes.length}`],
-  ]
-  for (const kind of ['GPU', 'NPU']) {
-    const whole = resources.filter(r => r.kind === kind && !r.partitioned)
-    const counts = totals(whole)
-    stats.push([
-      `${kind} 整卡已分配`,
-      whole.length ? `${counts.allocated} / ${counts.capacity}` : '—',
-    ])
-    stats.push([
-      `${kind} 平均利用率`,
-      percent(average(cards.filter(c => c.kind === kind && !c.partition))),
-    ])
-  }
+const charts = [
+  ['utilization', '平均利用率', '%', '#008965'],
+  ['memory', '显存使用率', '%', '#4076cc'],
+  ['temperature', '最高温度', ' °C', '#c87515'],
+  ['power', '总功耗', ' W', '#7959bc'],
+]
+function Trends({ cluster, time, kind }) {
+  const [hours, setHours] = useState(1)
+  const [result, setResult] = useState({})
+  useEffect(() => {
+    let active = true
+    const end = Math.floor(time.getTime() / 1000)
+    const start = end - hours * 3600
+    const step = hours * 30
+    const failed = () => {
+      if (active) setResult({ hours, error: true })
+    }
+    request
+      .get(
+        new NodeMonitoring({ cluster }).getApi(),
+        {
+          view: 'devices',
+          start,
+          end,
+          step: `${step}s`,
+          metrics_filter: `^device_${kind.toLowerCase()}_(utilization|memory_used_bytes|memory_total_bytes|temperature|power_watts)$`,
+        },
+        {},
+        () => null
+      )
+      .then(response => {
+        if (!active) return
+        if (!response) return failed()
+        const cards = readDevices(response, true).filter(c => c.kind === kind)
+        setResult({
+          hours,
+          points: historyPoints(cards, start, end, step),
+          partial: response.results?.some(r => r.error),
+        })
+      })
+      .catch(failed)
+    return () => {
+      active = false
+    }
+  }, [hours, cluster, time, kind])
+  const label = t =>
+    hours < 24
+      ? clock(t).slice(0, 5)
+      : new Date(t * 1000).toLocaleString('zh-CN', {
+          month: 'numeric',
+          day: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: false,
+        })
   return (
-    <>
+    <section>
+      <h2>
+        {kind} 算力趋势
+        <select
+          aria-label="趋势时间范围"
+          value={hours}
+          onChange={e => setHours(Number(e.target.value))}
+        >
+          {[1, 6, 24, 168].map(h => (
+            <option key={h} value={h}>
+              最近 {h === 168 ? '7 天' : `${h} 小时`}
+            </option>
+          ))}
+        </select>
+      </h2>
+      {result.hours !== hours ? (
+        <p>正在读取历史指标…</p>
+      ) : result.error ? (
+        <p>历史指标读取失败，请刷新重试</p>
+      ) : (
+        <>
+          {result.partial && <small>部分历史指标读取失败</small>}
+          <div className={styles.charts}>
+            {charts.map(([key, name, suffix, color]) => (
+              <div key={key}>
+                <b>{name}</b>
+                {result.points.some(p => p[key] != null) ? (
+                  <ResponsiveContainer width="100%" height={155}>
+                    <LineChart
+                      data={result.points}
+                      margin={{ top: 10, right: 20, bottom: 0, left: 0 }}
+                    >
+                      <CartesianGrid vertical={false} stroke="#e8eef5" />
+                      <XAxis
+                        dataKey="time"
+                        type="number"
+                        domain={['dataMin', 'dataMax']}
+                        tickFormatter={label}
+                        minTickGap={20}
+                        tickLine={false}
+                      />
+                      <YAxis
+                        domain={[0, suffix === '%' ? 100 : 'auto']}
+                        unit={suffix}
+                        width={72}
+                        tickLine={false}
+                        axisLine={false}
+                      />
+                      <Tooltip
+                        labelFormatter={label}
+                        formatter={v => unit(v, suffix)}
+                      />
+                      <Line
+                        dataKey={key}
+                        name={name}
+                        stroke={color}
+                        strokeWidth={2}
+                        dot={false}
+                        isAnimationActive={false}
+                      />
+                    </LineChart>
+                  </ResponsiveContainer>
+                ) : (
+                  <p>暂无数据</p>
+                )}
+              </div>
+            ))}
+          </div>
+          <small>
+            按各采样时刻上报的整卡统计，显存使用率按容量加权。缺少采样的时段留空。
+          </small>
+        </>
+      )}
+    </section>
+  )
+}
+
+function Breakdown({ nodes, base }) {
+  const rows = distribution(nodes)
+  return (
+    <section>
+      <h2>
+        资源分配<Link to={`${base}/nodes`}>查看算力节点 →</Link>
+      </h2>
+      {!rows.length ? (
+        <p>暂无已注册的加速卡资源</p>
+      ) : (
+        <table>
+          <thead>
+            <tr>
+              {[
+                '设备型号',
+                '节点数',
+                '可分配总量',
+                '已分配',
+                '剩余',
+                '总显存',
+                '分配率',
+              ].map(t => (
+                <th key={t}>{t}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(r => (
+              <tr key={r.key}>
+                <td>
+                  <b>{r.model}</b>
+                  <small>
+                    {r.resource} · {r.partitioned ? '份额' : '整卡'}
+                  </small>
+                </td>
+                <td title={[...r.names].join('、')}>{r.names.size}</td>
+                <td>{r.capacity}</td>
+                <td>{r.allocated}</td>
+                <td>{r.remaining}</td>
+                <td>{r.complete ? `${formatGiB(r.memory)} GiB` : '—'}</td>
+                <td>
+                  {r.capacity ? (
+                    <>
+                      {percent((100 * r.allocated) / r.capacity)}
+                      <progress max={r.capacity} value={r.allocated} />
+                    </>
+                  ) : (
+                    '—'
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <small>
+        分配量按 Kubernetes
+        资源请求统计，剩余量包含未就绪和暂停调度节点。混合型号按节点合并展示。
+      </small>
+    </section>
+  )
+}
+
+export function Overview({ nodes, base, cluster, time }) {
+  const [selected, setSelected] = useState('GPU')
+  const [rank, setRank] = useState('utilization')
+  const sets = ['GPU', 'NPU']
+    .map(kind => ({ kind, list: byKind(nodes, kind) }))
+    .filter(s => s.list.length)
+  if (!sets.length) return <section>暂无加速卡资源或监控数据</section>
+  const { kind, list } = sets.find(s => s.kind === selected) || sets[0]
+  const cards = list.flatMap(n => n.cards)
+  const whole = list.flatMap(n => n.resources).filter(r => !r.partitioned)
+  const { allocated, capacity, remaining } = totals(whole)
+  const expected = list.reduce((v, n) => v + n.expected, 0)
+  const m = metrics(cards, expected)
+  const stats = [
+    [
+      `${kind} 就绪节点`,
+      `${list.filter(n => n.ready).length} / ${list.length}`,
+      `就绪且未暂停 ${list.filter(n => n.state === '就绪').length} 台`,
+    ],
+    [`${kind} 整卡总量`, whole.length ? capacity : '—', 'Kubernetes 可分配'],
+    [
+      '已分配整卡',
+      whole.length ? allocated : '—',
+      `分配率 ${percent(capacity ? (100 * allocated) / capacity : null)}`,
+    ],
+    ['剩余整卡', whole.length ? remaining : '—', '未被 Pod 申请'],
+    [
+      '平均利用率',
+      percent(m.utilization),
+      `采集 ${m.samples} / ${expected} 卡`,
+    ],
+    [
+      '显存使用率',
+      percent(m.memory),
+      m.total
+        ? `${formatGiB(m.used)} / ${formatGiB(m.total)} GiB`
+        : '暂无显存数据',
+    ],
+  ]
+  const top = cards
+    .filter(c => c[rank] != null)
+    .sort((a, b) => b[rank] - a[rank])
+    .slice(0, 5)
+  return (
+    <div className={styles.dashboard}>
+      {sets.length > 1 && (
+        <div className={styles.switcher}>
+          {sets.map(s => (
+            <button
+              key={s.kind}
+              aria-pressed={s.kind === kind}
+              onClick={() => setSelected(s.kind)}
+            >
+              {s.kind}
+            </button>
+          ))}
+        </div>
+      )}
       <div className={styles.stats}>
-        {stats.map(([label, value]) => (
-          <section key={label}>
-            {label}
+        {stats.map(([title, value, detail]) => (
+          <section key={title}>
+            {title}
             <strong>{value}</strong>
+            <small>{detail}</small>
+            {title === '显存使用率' && m.total > 0 && (
+              <small>
+                剩余 {formatGiB(m.total - m.used)} GiB
+                {m.measured < expected ? '（部分采集）' : ''}
+              </small>
+            )}
           </section>
         ))}
       </div>
+      <Breakdown nodes={list} base={base} />
+      <Trends key={cluster + kind} {...{ cluster, time, kind }} />
       <section>
         <h2>
-          资源分配 <Link to={`${base}/nodes`}>查看算力节点 →</Link>
+          设备排行 · 前 5
+          <select
+            aria-label="排行指标"
+            value={rank}
+            onChange={e => setRank(e.target.value)}
+          >
+            {Object.entries({
+              utilization: '利用率',
+              memory_used_bytes: '显存用量',
+              temperature: '温度',
+              power_watts: '功耗',
+            }).map(([key, name]) => (
+              <option key={key} value={key}>
+                {name}
+              </option>
+            ))}
+          </select>
+          <Link to={`${base}/devices`}>查看单卡监控 →</Link>
         </h2>
-        {!groups.size ? (
-          <p>暂无已注册的加速卡资源</p>
+        {!top.length ? (
+          <p>暂无该指标数据</p>
+        ) : rank === 'utilization' && !top[0].utilization ? (
+          <p>当前已采集的设备利用率均为 0%，可切换查看显存、温度或功耗。</p>
         ) : (
-          <table>
-            <thead>
-              <tr>
-                <th>资源类型</th>
-                <th>可分配总量</th>
-                <th>已分配</th>
-                <th>剩余</th>
-                <th>分配率</th>
-              </tr>
-            </thead>
-            <tbody>
-              {[...groups].map(([name, list]) => {
-                const { capacity, allocated, remaining } = totals(list)
-                return (
-                  <tr key={name}>
-                    <td>{name}</td>
-                    <td>{capacity}</td>
-                    <td>{allocated}</td>
-                    <td>{remaining}</td>
-                    <td>
-                      {capacity ? (
-                        <>
-                          {percent((100 * allocated) / capacity)}
-                          <progress max={capacity} value={allocated} />
-                        </>
-                      ) : (
-                        '—'
-                      )}
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
+          <CardTable cards={top} />
         )}
       </section>
-      <section>
-        <h2>
-          设备利用率排行 <Link to={`${base}/devices`}>查看单卡监控 →</Link>
-        </h2>
-        <CardTable
-          cards={cards
-            .filter(c => c.utilization != null)
-            .sort((a, b) => b.utilization - a.utilization)
-            .slice(0, 5)}
-        />
-      </section>
-    </>
+    </div>
   )
 }
 
 export function Nodes({ nodes, base }) {
   const [search, setSearch] = useState('')
-  const rows = nodes.filter(n =>
-    [n.name, n.ip, n.models]
-      .join(' ')
-      .toLowerCase()
-      .includes(search.trim().toLowerCase())
+  const [checkOnly, setCheckOnly] = useState(false)
+  const types = ['GPU', 'NPU'].flatMap(kind =>
+    byKind(nodes, kind).map(n => ({ ...n, kind }))
+  )
+  const warnings = types.filter(n => n.check).length
+  const rows = types.filter(
+    n =>
+      (!checkOnly || n.check) &&
+      [n.name, n.ip, n.models, n.kind]
+        .join(' ')
+        .toLowerCase()
+        .includes(search.trim().toLowerCase())
   )
   return (
-    <section>
+    <section className={styles.inventory}>
       <h2>
-        算力节点 · {rows.length}
+        算力节点 · {new Set(rows.map(r => r.name)).size}
+        {(warnings > 0 || checkOnly) && (
+          <button
+            aria-pressed={checkOnly}
+            onClick={() => setCheckOnly(!checkOnly)}
+          >
+            仅看待核查项 ({warnings})
+          </button>
+        )}
         <input
+          aria-label="搜索算力节点"
           type="search"
           placeholder="搜索节点、IP 或型号"
           value={search}
@@ -166,8 +395,11 @@ export function Nodes({ nodes, base }) {
               '状态',
               '设备型号',
               '已分配 / 总量',
+              '剩余',
               '平均利用率',
               '显存用量',
+              '最高温度',
+              '总功耗',
               '',
             ].map(title => (
               <th key={title}>{title}</th>
@@ -175,31 +407,74 @@ export function Nodes({ nodes, base }) {
           </tr>
         </thead>
         <tbody>
-          {rows.map(n => (
-            <tr key={n.name}>
-              <td>
-                <b>{n.name}</b>
-                <small>{n.ip}</small>
-              </td>
-              <td>{n.state}</td>
-              <td>{n.models || '—'}</td>
-              <td>
-                <Allocation resources={n.resources} />
-              </td>
-              <td>{percent(average(n.cards.filter(c => !c.partition)))}</td>
-              <td>
-                <Memory cards={n.cards} />
-              </td>
-              <td>
-                <Link to={`${base}/devices?node=${encodeURIComponent(n.name)}`}>
-                  单卡监控 →
-                </Link>
-              </td>
-            </tr>
-          ))}
+          {rows.map(n => {
+            const link = `${base}/devices?node=${encodeURIComponent(n.name)}`
+            const m = n.usage
+            return (
+              <tr key={n.name + n.kind}>
+                <td>
+                  <Link to={link}>{n.name}</Link>
+                  <small>{n.ip}</small>
+                </td>
+                <td>
+                  <span
+                    className={n.state === '就绪' ? styles.ready : styles.note}
+                  >
+                    {n.state}
+                  </span>
+                </td>
+                <td>
+                  {n.models || n.kind}
+                  {n.kind === 'GPU' && n.driver && (
+                    <small>驱动 {n.driver}</small>
+                  )}
+                </td>
+                <td>
+                  <Allocation resources={n.resources} />
+                </td>
+                <td>
+                  {n.resources.length
+                    ? n.resources.map(r => (
+                        <div key={r.resource}>
+                          {Math.max(0, r.allocatable - r.allocated)}{' '}
+                          {r.partitioned ? '份' : '卡'}
+                        </div>
+                      ))
+                    : '—'}
+                </td>
+                <td>
+                  {percent(m.utilization)}
+                  {m.samples < n.expected && (
+                    <small>
+                      采集 {m.samples}/{n.expected}
+                    </small>
+                  )}
+                </td>
+                <td>
+                  <Memory cards={n.cards} />
+                  {m.measured > 0 && m.measured < n.expected && (
+                    <small>部分采集</small>
+                  )}
+                  {n.check && (
+                    <small className={styles.note}>未分配，有显存占用</small>
+                  )}
+                </td>
+                <td>{unit(m.temperature, ' °C')}</td>
+                <td>{unit(m.power, ' W')}</td>
+                <td>
+                  <Link to={link}>单卡监控 →</Link>
+                </td>
+              </tr>
+            )
+          })}
         </tbody>
       </table>
       {!rows.length && <p>没有匹配的节点</p>}
+      <small>
+        按节点和设备类型分行。剩余量按 Kubernetes 资源请求计算。
+        {warnings > 0 &&
+          '未申请设备但显存占用达到 1 GiB 时标记为待核查，可能来自宿主机进程或驱动。'}
+      </small>
     </section>
   )
 }

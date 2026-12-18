@@ -177,7 +177,14 @@ function Center({ clusters, cluster, section, history, location }) {
             </div>
           ) : (
             <>
-              {section === 'overview' && <Overview nodes={nodes} base={base} />}
+              {section === 'overview' && (
+                <Overview
+                  cluster={cluster}
+                  time={snapshot.time}
+                  nodes={nodes}
+                  base={base}
+                />
+              )}
               {section === 'nodes' && <Nodes nodes={nodes} base={base} />}
               {section === 'devices' && (
                 <Devices

@@ -60,14 +60,20 @@ export function computeNodes(items, devices) {
       const gpuModels = cards
         .filter(card => card.kind === 'GPU' && card.model)
         .map(card => ({ metric: { node: name, modelName: card.model } }))
-      const models = getAcceleratorLabels(metadata, {
+      const labels = getAcceleratorLabels(metadata, {
         [gpuModelMetric]: { data: { result: gpuModels } },
-      }).map(item => item.label.split('=')[1])
+      }).map(item => item.label.split('='))
+      const models = labels.map(([, model]) => model)
+      const driver = ['major', 'minor', 'rev'].map(
+        part => metadata.labels?.[`nvidia.com/cuda.driver.${part}`]
+      )
       const ready = status.conditions?.some(
         c => c.type === 'Ready' && c.status === 'True'
       )
       return {
         name,
+        deviceLabels: labels,
+        driver: driver[0] ? driver.filter(Boolean).join('.') : null,
         pool: metadata.labels?.['compute.panshu.io/pool'],
         model: metadata.labels?.['compute.panshu.io/model'],
         cards,
@@ -94,14 +100,6 @@ export function totals(resources) {
       remaining: sum.remaining + Math.max(0, r.allocatable - r.allocated),
     }),
     { allocated: 0, capacity: 0, remaining: 0 }
-  )
-}
-
-export function average(cards) {
-  const samples = cards.filter(c => Number.isFinite(c.utilization))
-  if (!samples.length) return null
-  return Math.round(
-    samples.reduce((sum, c) => sum + c.utilization, 0) / samples.length
   )
 }
 

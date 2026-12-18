@@ -169,10 +169,87 @@
     box-shadow: 0 2px 5px rgba(35, 55, 80, 0.06);
     overflow: auto;
   }
-  .stats {
+  .dashboard,
+  .inventory {
+    h2 {
+      flex-wrap: wrap;
+    }
+    h2 select:first-child,
+    h2 button {
+      margin-left: auto;
+    }
+    h2 input:first-child {
+      margin-left: auto;
+    }
+    button[aria-pressed='true'] {
+      color: #007452;
+      background: #e8faf2;
+      border-color: #00a971;
+    }
+    table + small,
+    .charts + small {
+      margin-top: 12px;
+    }
+    .note {
+      color: #a25509;
+    }
+    .ready {
+      color: #007452;
+    }
+  }
+  .inventory {
+    td,
+    th {
+      padding: 12px 9px;
+      white-space: nowrap;
+    }
+    td:nth-child(3),
+    td:first-child {
+      white-space: normal;
+      min-width: 115px;
+    }
+    small.note {
+      margin-top: 5px;
+    }
+  }
+  .switcher {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 12px;
+  }
+  .charts {
     display: grid;
-    grid-template-columns: repeat(5, 1fr);
-    gap: 14px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px 28px;
+    @media (max-width: 850px) {
+      grid-template-columns: 1fr;
+    }
+    > div {
+      min-width: 0;
+      font-size: 12px;
+    }
+    b {
+      font-size: 13px;
+    }
+  }
+  .dashboard .stats {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 12px;
+    margin-bottom: 16px;
+    section {
+      padding: 16px;
+      margin: 0;
+    }
+    small {
+      margin-top: 4px;
+    }
+    @media (max-width: 1180px) {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    @media (max-width: 620px) {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
     color: #62748b;
   }
   strong {
