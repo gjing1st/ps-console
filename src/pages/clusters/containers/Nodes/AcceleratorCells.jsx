@@ -43,15 +43,15 @@ function Usage({ used, total, description }) {
   )
 }
 
-export function AcceleratorLabels({ node }) {
-  const labels = getAcceleratorLabels(node)
+export function AcceleratorLabels({ node, metrics }) {
+  const labels = getAcceleratorLabels(node, metrics)
   if (!labels.length) return '—'
 
   return (
     <div className={styles.acceleratorList}>
       {labels.map(({ label, title }) => (
         <div key={label} className={styles.acceleratorLabel} title={title}>
-          {label}
+          {label.replace(/^GPU=/, '')}
         </div>
       ))}
     </div>

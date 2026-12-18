@@ -47,8 +47,20 @@
 }
 
 .acceleratorLabel {
-  max-width: 148px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.nodeTable {
+  :global(.table-body) {
+    overflow-x: auto;
+
+    > table:has(.allocationColumn) {
+      width: calc(100% + 216px);
+    }
+
+    > table:has(.allocationColumn ~ .allocationColumn) {
+      width: calc(100% + 392px);
+    }
+  }
 }

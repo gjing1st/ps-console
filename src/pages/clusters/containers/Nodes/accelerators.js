@@ -26,13 +26,23 @@ export const acceleratorMetrics = Object.values(memoryMetrics).reduce(
   []
 )
 
-export const getAcceleratorLabels = ({ labels = {} }) => {
+export const gpuModelMetric = 'node_gpu_model_info'
+
+export const getAcceleratorLabels = ({ name: nodeName, labels = {} }, metrics = {}) => {
   const models = new Map()
+  const samples = metrics[gpuModelMetric]?.data?.result || []
+  samples.forEach(({ metric }) => {
+    if (metric?.node === nodeName && metric.modelName) {
+      models.set(`GPU=${metric.modelName}`, ['DCGM'])
+    }
+  })
+  const hasDetectedGPU = models.size > 0
   Object.entries(labels || {}).forEach(([key, value]) => {
     const name = key.split('/').pop().replace(/^gpu_type$/i, 'gpu')
     const match = /^(gpu|npu)(?:[.-](?:product|model))?$/i.exec(name)
     if (
       !match ||
+      (hasDetectedGPU && match[1].toUpperCase() === 'GPU') ||
       !value ||
       /^(true|false|present|enabled|disabled)$/i.test(value)
     ) {

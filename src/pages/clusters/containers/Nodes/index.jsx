@@ -41,7 +41,7 @@ import {
   AcceleratorLabels,
   AcceleratorMemory,
 } from './AcceleratorCells'
-import { acceleratorMetrics } from './accelerators'
+import { acceleratorMetrics, gpuModelMetric } from './accelerators'
 import styles from './index.scss'
 
 const MetricTypes = {
@@ -189,6 +189,7 @@ export default class Nodes extends React.Component {
       ...this.props.match.params,
       resources: nodes.map(node => node.name),
       metrics: Object.values(MetricTypes).concat(
+        gpuModelMetric,
         hasAccelerators ? acceleratorMetrics : []
       ),
       last: true,
@@ -428,7 +429,9 @@ export default class Nodes extends React.Component {
         title: t('NODE_ACCELERATOR_LABELS'),
         key: 'accelerator_labels',
         isHideable: true,
-        render: record => <AcceleratorLabels node={record} />,
+        render: record => (
+          <AcceleratorLabels node={record} metrics={this.monitoringStore.data} />
+        ),
       },
       {
         title: t('NODE_ACCELERATOR_ALLOCATION'),
@@ -450,12 +453,16 @@ export default class Nodes extends React.Component {
       {
         title: t('ALLOCATED_CPU'),
         key: 'allocated_resources_cpu',
+        width: 176,
+        className: styles.allocationColumn,
         isHideable: true,
         render: this.renderCPUTooltip,
       },
       {
         title: t('ALLOCATED_MEMORY'),
         key: 'allocated_resources_memory',
+        width: 176,
+        className: styles.allocationColumn,
         isHideable: true,
         render: this.renderMemoryTooltip,
       },
@@ -595,6 +602,7 @@ export default class Nodes extends React.Component {
         {this.renderOverview()}
         <Table
           {...tableProps}
+          className={styles.nodeTable}
           itemActions={this.itemActions}
           tableActions={this.tableActions}
           columns={this.getColumns()}
