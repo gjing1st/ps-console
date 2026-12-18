@@ -58,6 +58,9 @@
 
   button {
     padding: 5px 11px !important;
+    &.active {
+      color: #007e5c;
+    }
 
     & + button {
       margin-left: 12px !important;

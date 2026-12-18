@@ -26,6 +26,9 @@ import PasswordConfirm from 'core/containers/PasswordConfirm'
 const Console = lazy(() =>
   import(/* webpackChunkName: "console" */ 'console/App.jsx')
 )
+const Compute = lazy(() =>
+  import(/* webpackChunkName: "compute" */ '../pages/compute')
+)
 const Clusters = lazy(() =>
   import(/* webpackChunkName: "clusters" */ 'clusters/App.jsx')
 )
@@ -56,6 +59,10 @@ export default [
   {
     component: BaseLayout,
     routes: [
+      {
+        path: '/compute/:cluster?/:section?',
+        component: Compute,
+      },
       {
         path: '/clusters',
         component: Clusters,
