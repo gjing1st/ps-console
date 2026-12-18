@@ -19,7 +19,11 @@
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 
-import { AcceleratorAllocation, AcceleratorMemory } from './AcceleratorCells'
+import {
+  AcceleratorAllocation,
+  AcceleratorLabels,
+  AcceleratorMemory,
+} from './AcceleratorCells'
 import { getAccelerators, getAcceleratorMemory } from './accelerators'
 
 const series = (node, value) => ({
@@ -77,4 +81,23 @@ test('renders allocated cards and missing telemetry independently', () => {
   )
   expect(memory).toContain('NODE_ACCELERATOR_UNCOLLECTED')
   expect(memory).not.toContain('0%')
+})
+
+test('shows GPU and NPU model labels once and omits unrelated labels', () => {
+  const node = {
+    labels: {
+      GPU: 'RTX_4090',
+      'nvidia.com/gpu.product': 'RTX_4090',
+      NPU: 'Ascend_910C',
+      'nvidia.com/gpu.present': 'true',
+      zone: 'test-zone',
+    },
+  }
+  const markup = renderToStaticMarkup(<AcceleratorLabels node={node} />)
+  expect(markup).toContain('>GPU=RTX_4090<')
+  expect(markup).toContain('>NPU=Ascend_910C<')
+  expect(markup).toContain('nvidia.com/gpu.product=RTX_4090')
+  expect(markup).not.toContain('test-zone')
+  expect(markup).not.toContain('gpu.present')
+  expect(markup.match(/>GPU=RTX_4090</g)).toHaveLength(1)
 })

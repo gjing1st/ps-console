@@ -17,28 +17,43 @@
  */
 
 import React from 'react'
+import { Icon } from '@kube-design/components'
+import Text from 'components/Base/Text'
 
 import {
   formatGiB,
+  getAcceleratorLabels,
   getAcceleratorMemory,
   getAccelerators,
 } from './accelerators'
 import styles from './index.scss'
 
-function Usage({ used, total, children }) {
-  const percent = total > 0 ? Math.round((used / total) * 100) : null
+function Usage({ used, total, description }) {
+  const ratio = total > 0 ? used / total : null
   return (
-    <div className={styles.acceleratorUsage}>
-      {percent !== null && (
-        <span
-          className={styles.acceleratorRing}
-          style={{ '--used': `${Math.min(percent, 100)}%` }}
-          data-full={percent >= 100}
-        >
-          <span>{percent}%</span>
-        </span>
-      )}
-      {children}
+    <Text
+      title={
+        <div className={styles.resource}>
+          <span>{ratio === null ? '—' : `${Math.round(ratio * 100)}%`}</span>
+          {ratio >= 0.9 && <Icon name="exclamation" />}
+        </div>
+      }
+      description={description}
+    />
+  )
+}
+
+export function AcceleratorLabels({ node }) {
+  const labels = getAcceleratorLabels(node)
+  if (!labels.length) return '—'
+
+  return (
+    <div className={styles.acceleratorList}>
+      {labels.map(({ label, title }) => (
+        <div key={label} className={styles.acceleratorLabel} title={title}>
+          {label}
+        </div>
+      ))}
     </div>
   )
 }
@@ -52,16 +67,17 @@ export function AcceleratorAllocation({ node }) {
       {devices.map(
         ({ resource, kind, allocated, allocatable, partitioned }) => (
           <div key={resource} title={resource}>
-            <Usage used={allocated} total={allocatable}>
-              <span>
-                <strong>{kind}</strong> {allocated}/{allocatable}{' '}
-                {t(
-                  partitioned
-                    ? 'NODE_ACCELERATOR_INSTANCES'
-                    : 'NODE_ACCELERATOR_CARDS'
-                )}
-              </span>
-            </Usage>
+            <Usage
+              used={allocated}
+              total={allocatable}
+              description={`${
+                kind === 'NPU' || devices.length > 1 ? `${kind} ` : ''
+              }${allocated}/${allocatable} ${t(
+                partitioned
+                  ? 'NODE_ACCELERATOR_INSTANCES'
+                  : 'NODE_ACCELERATOR_CARDS'
+              )}`}
+            />
           </div>
         )
       )}
@@ -77,17 +93,22 @@ export function AcceleratorMemory({ node, metrics }) {
     <div className={styles.acceleratorList}>
       {kinds.map(kind => {
         const memory = getAcceleratorMemory(node.name, kind, metrics)
+        const prefix = kind === 'NPU' || kinds.length > 1 ? `${kind} ` : ''
         return memory ? (
-          <Usage key={kind} used={memory.used} total={memory.total}>
-            <span>
-              <strong>{kind}</strong> {formatGiB(memory.used)}/
-              {formatGiB(memory.total)} GiB
-            </span>
-          </Usage>
+          <Usage
+            key={kind}
+            used={memory.used}
+            total={memory.total}
+            description={`${prefix}${formatGiB(memory.used)}/${formatGiB(
+              memory.total
+            )} GiB`}
+          />
         ) : (
-          <div className={styles.acceleratorUnavailable} key={kind}>
-            {kind} · {t('NODE_ACCELERATOR_UNCOLLECTED')}
-          </div>
+          <Text
+            key={kind}
+            title="—"
+            description={`${prefix}${t('NODE_ACCELERATOR_UNCOLLECTED')}`}
+          />
         )
       })}
     </div>

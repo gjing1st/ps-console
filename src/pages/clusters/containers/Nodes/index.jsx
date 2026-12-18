@@ -36,7 +36,11 @@ import Banner from 'components/Cards/Banner'
 import Table from 'components/Tables/List'
 
 import { toJS } from 'mobx'
-import { AcceleratorAllocation, AcceleratorMemory } from './AcceleratorCells'
+import {
+  AcceleratorAllocation,
+  AcceleratorLabels,
+  AcceleratorMemory,
+} from './AcceleratorCells'
 import { acceleratorMetrics } from './accelerators'
 import styles from './index.scss'
 
@@ -419,6 +423,12 @@ export default class Nodes extends React.Component {
             />
           )
         },
+      },
+      {
+        title: t('NODE_ACCELERATOR_LABELS'),
+        key: 'accelerator_labels',
+        isHideable: true,
+        render: record => <AcceleratorLabels node={record} />,
       },
       {
         title: t('NODE_ACCELERATOR_ALLOCATION'),

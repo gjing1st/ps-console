@@ -26,6 +26,29 @@ export const acceleratorMetrics = Object.values(memoryMetrics).reduce(
   []
 )
 
+export const getAcceleratorLabels = ({ labels = {} }) => {
+  const models = new Map()
+  Object.entries(labels || {}).forEach(([key, value]) => {
+    const name = key.split('/').pop()
+    const match = /^(gpu|npu)(?:[.-](?:product|model))?$/i.exec(name)
+    if (
+      !match ||
+      !value ||
+      /^(true|false|present|enabled|disabled)$/i.test(value)
+    ) {
+      return
+    }
+
+    const label = `${match[1].toUpperCase()}=${value}`
+    const source = `${key}=${value}`
+    models.set(label, [...(models.get(label) || []), source])
+  })
+  return [...models].map(([label, sources]) => ({
+    label,
+    title: sources.join('\n'),
+  }))
+}
+
 export const getAccelerators = ({ annotations = {} }) => {
   const annotation =
     annotations && annotations['node.kubesphere.io/accelerators']
