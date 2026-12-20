@@ -348,19 +348,20 @@ it('hasChinese', () => {
   expect(hasChinese('en')).toBe(false)
 })
 
-it('getBrowserLang', () => {
-  const languageGetter = jest.spyOn(window.navigator, 'language', 'get')
-
-  languageGetter.mockReturnValue('en-US')
-  expect(getBrowserLang()).toBe('en')
-  languageGetter.mockReturnValue('zh-CN')
-  expect(getBrowserLang()).toBe('zh')
-  languageGetter.mockReturnValue('de')
-  expect(getBrowserLang()).toBe('en')
-
-  languageGetter.mockReturnValue(undefined)
-  window.navigator.browserLanguage = 'zh-CN'
-  expect(getBrowserLang()).toBe('zh')
+it('uses the configured language independently of the browser locale', () => {
+  const language = jest.spyOn(window.navigator, 'language', 'get')
+  const original = globals.config.defaultLang
+  try {
+    language.mockReturnValue('en-US')
+    expect(getBrowserLang()).toBe('zh')
+    globals.config.defaultLang = 'tc'
+    expect(getBrowserLang()).toBe('tc')
+    delete globals.config.defaultLang
+    expect(getBrowserLang()).toBe('zh')
+  } finally {
+    globals.config.defaultLang = original
+    language.mockRestore()
+  }
 })
 
 it('toPromise', async () => {

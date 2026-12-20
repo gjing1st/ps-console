@@ -131,6 +131,16 @@ class Header extends React.Component {
             >
               算力中心
             </Button>
+            <Button
+              type="flat"
+              icon="monitor"
+              onClick={this.handleLinkClick('/operations')}
+              className={classnames({
+                [styles.active]: location.pathname.startsWith('/operations'),
+              })}
+            >
+              运维中心
+            </Button>
           </div>
         )}
         <div className={styles.right}>

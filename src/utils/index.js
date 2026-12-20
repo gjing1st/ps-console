@@ -464,21 +464,9 @@ export const getDocsUrl = module => {
 
 export const hasChinese = str => /.*[\u4E00-\u9FA5]+.*/.test(str)
 
-export const getBrowserLang = () => {
-  const lang = (navigator.language || navigator.browserLanguage).toLowerCase()
-
-  if (lang === 'zh-tw') {
-    return 'tc'
-  }
-  if (lang.indexOf('zh') !== -1) {
-    return 'zh'
-  }
-  if (lang.indexOf('en') !== -1) {
-    return 'en'
-  }
-
-  return get(globals, 'config.defaultLang', 'en')
-}
+// Account preferences take priority in i18n.init. Otherwise use the platform
+// default even when the browser UI is in another language.
+export const getBrowserLang = () => get(globals, 'config.defaultLang') || 'zh'
 
 export const toPromise = func =>
   new Promise(resolve => {

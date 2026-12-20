@@ -22,6 +22,7 @@ import { Columns, Column } from '@kube-design/components'
 
 import ClusterTitle from 'components/Clusters/ClusterTitle'
 
+import { ClusterSummary } from '../../../../operations'
 import Tools from './Tools'
 import ClusterInfo from './ClusterInfo'
 import ClusterNodes from './ClusterNodes'
@@ -52,6 +53,7 @@ export default class Dashboard extends React.Component {
           size="large"
           noStatus
         />
+        <ClusterSummary cluster={match.params.cluster} />
         <Columns>
           <Column>
             {globals.app.isMultiCluster && (

@@ -77,6 +77,18 @@ export default class PodDetail extends React.Component {
 
   getOperations = () => [
     {
+      key: 'diagnosis',
+      icon: 'monitor',
+      text: 'Pod 诊断',
+      action: 'view',
+      onClick: () => {
+        const { cluster, namespace, podName } = this.props.match.params
+        this.routing.push(
+          `/operations/${cluster}/pods?pod=${namespace}/${podName}`
+        )
+      },
+    },
+    {
       key: 'viewYaml',
       icon: 'eye',
       text: t('VIEW_YAML'),

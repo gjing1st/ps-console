@@ -278,30 +278,22 @@ const getWorkspaces = async (token, clusterRole) => {
 }
 
 const getKSConfig = async token => {
-  let resp = {}
-  try {
-    const [config, version] = await Promise.all([
-      send_gateway_request({
-        method: 'GET',
-        url: `/kapis/config.kubesphere.io/v1alpha2/configs/configz`,
-        token,
-      }),
-      send_gateway_request({
-        method: 'GET',
-        url: `/kapis/version`,
-        token,
-      }),
-    ])
-    resp = { ...config }
-    if (version) {
-      resp.ksVersion = version.gitVersion
-      resp.k8sVersion = get(version, 'kubernetes.gitVersion')
+  const fetchConfig = async url => {
+    try {
+      return await send_gateway_request({ method: 'GET', url, token })
+    } catch (error) {
+      console.error(error)
     }
-  } catch (error) {
-    console.error(error)
   }
-
-  return resp
+  const [config, version] = await Promise.all([
+    fetchConfig('/kapis/config.kubesphere.io/v1alpha2/configs/configz'),
+    fetchConfig('/kapis/version'),
+  ])
+  return {
+    ...config,
+    ksVersion: get(version, 'gitVersion') || get(config, 'ksVersion'),
+    k8sVersion: get(version, 'kubernetes.gitVersion'),
+  }
 }
 
 const getK8sRuntime = async ctx => {

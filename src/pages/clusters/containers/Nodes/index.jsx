@@ -90,6 +90,14 @@ export default class Nodes extends React.Component {
     const { store, clusterStore, routing, trigger, name } = this.props
     return [
       {
+        key: 'maintenance',
+        icon: 'monitor',
+        text: '节点维护与诊断',
+        action: 'view',
+        onClick: item =>
+          routing.push(`/operations/${this.cluster}/nodes?node=${item.name}`),
+      },
+      {
         key: 'uncordon',
         icon: 'start',
         text: t('UNCORDON'),
@@ -430,7 +438,10 @@ export default class Nodes extends React.Component {
         key: 'accelerator_labels',
         isHideable: true,
         render: record => (
-          <AcceleratorLabels node={record} metrics={this.monitoringStore.data} />
+          <AcceleratorLabels
+            node={record}
+            metrics={this.monitoringStore.data}
+          />
         ),
       },
       {

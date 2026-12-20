@@ -87,7 +87,7 @@ client:
       value: "pl"
     - label: "Türkçe"
       value: "tr"
-  defaultLang: "en"
+  defaultLang: "zh"
   showAllLangs: true
 
   # platform management navigations
@@ -159,7 +159,6 @@ client:
             - {
                 name: serviceaccounts,
                 title: SERVICE_ACCOUNT_PL,
-                requiredClusterVersion: v3.1.0,
               }
         - name: network
           title: NETWORK
@@ -187,13 +186,11 @@ client:
                 name: volume-snapshots,
                 title: VOLUME_SNAPSHOT_PL,
                 authKey: volumes,
-                requiredClusterVersion: v3.3.0,
               }
             - {
                 name: volume-snapshot-classes,
                 title: VOLUME_SNAPSHOT_CLASS_PL,
                 authKey: volumes,
-                requiredClusterVersion: v3.3.0,
               }
         - name: monitoring-alerting
           title: MONITORING_AND_ALERTING
@@ -216,19 +213,16 @@ client:
                 title: ALERTING_MESSAGE_PL,
                 icon: loudspeaker,
                 clusterModule: alerting,
-                requiredClusterVersion: v3.1.0,
               }
             - {
                 name: alert-rules,
                 title: ALERTING_POLICY_PL,
                 icon: hammer,
                 clusterModule: alerting,
-                requiredClusterVersion: v3.1.0,
               }
             - {
                 name: custom-monitoring,
                 title: CUSTOM_MONITORING,
-                requiredClusterVersion: v3.1.0,
               }
         - name: cluster-settings
           title: CLUSTER_SETTINGS
@@ -404,7 +398,6 @@ client:
             - {
                 name: serviceaccounts,
                 title: SERVICE_ACCOUNT_PL,
-                requiredClusterVersion: v3.1.0,
               }
         - {
             name: grayrelease,
@@ -428,19 +421,16 @@ client:
                 title: ALERTING_MESSAGE_PL,
                 icon: loudspeaker,
                 clusterModule: alerting,
-                requiredClusterVersion: v3.1.0,
               }
             - {
                 name: alert-rules,
                 title: ALERTING_POLICY_PL,
                 icon: hammer,
                 clusterModule: alerting,
-                requiredClusterVersion: v3.1.0,
               }
             - {
                 name: custom-monitoring,
                 title: CUSTOM_MONITORING,
-                requiredClusterVersion: v3.1.0,
               }
         - name: settings
           title: PROJECT_SETTINGS

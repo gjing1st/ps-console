@@ -26,6 +26,8 @@ const { locale } = LocaleProvider
 
 const init = async () => {
   const userLang = get(globals.user, 'lang') || getBrowserLang()
+  document.documentElement.lang =
+    { zh: 'zh-CN', tc: 'zh-TW' }[userLang] || userLang
   if (userLang && cookie('lang') !== userLang) {
     cookie('lang', userLang)
   }
