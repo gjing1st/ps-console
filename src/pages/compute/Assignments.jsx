@@ -1,7 +1,10 @@
 import React, { useState, useEffect } from 'react'
+import { Link } from 'react-router-dom'
+import { diagnosticPath } from '../operations/model'
+import styles from './index.scss'
 import { call, endpoint } from './schedule'
 
-export default function Assignments({ cluster, card, time }) {
+export default function Assignments({ cluster, card, time, pool }) {
   const [report, setReport] = useState(null)
   const { node, uuid, kind } = card
   const enabled = kind === 'GPU' && !!uuid && !card.partition
@@ -30,15 +33,47 @@ export default function Assignments({ cluster, card, time }) {
   const processes = (report?.processes || []).filter(p => p.uuid === uuid)
   const owner = a =>
     a ? [a.namespace, a.pod, a.container].join(' / ') : '来源待确认'
+  const ownerLink = a =>
+    a?.namespace && a.pod ? (
+      <Link
+        title="查看 Pod 诊断"
+        to={diagnosticPath(cluster, a.namespace, a.pod)}
+      >
+        {owner(a)} →
+      </Link>
+    ) : (
+      owner(a)
+    )
+  const unknown = processes.filter(p => !p.owner?.pod).length
+  const summary =
+    !report?.nvidia || !report?.kubelet
+      ? '归属采集不完整'
+      : unknown
+      ? `${unknown} 个进程来源待确认`
+      : owners.length
+      ? processes.length
+        ? '已分配，有计算进程'
+        : '已分配，未发现计算进程'
+      : processes.length
+      ? '有进程但无分配记录'
+      : '未发现分配和计算进程'
   return (
     <section>
       <h2>
         设备归属 · {node} / {card.name}
       </h2>
+      <div className={styles.summaryLine}>
+        {pool} · {uuid} · 利用率{' '}
+        {card.utilization == null ? '—' : `${card.utilization}%`} · 显存占用{' '}
+        {card.memory_used_bytes == null
+          ? '—'
+          : `${(card.memory_used_bytes / 2 ** 30).toFixed(2)} GiB`}
+      </div>
       {report?.node !== node
         ? '正在读取设备映射…'
         : report.message || (
             <>
+              <b className={unknown ? styles.note : ''}>{summary}</b>
               <small>
                 {new Date(report.at).toLocaleString()} 采集 · 以 Kubelet
                 分配和进程容器 ID 分别核对
@@ -47,7 +82,7 @@ export default function Assignments({ cluster, card, time }) {
               {!report.kubelet
                 ? 'Kubelet 映射不可用'
                 : owners.length
-                ? owners.map(a => <div key={owner(a)}>{owner(a)}</div>)
+                ? owners.map(a => <div key={owner(a)}>{ownerLink(a)}</div>)
                 : '没有匹配的 UUID 分配记录'}
               <h3>GPU 计算进程</h3>
               {!report.nvidia ? (
@@ -72,7 +107,7 @@ export default function Assignments({ cluster, card, time }) {
                         <td>
                           {p.memoryMiB == null ? '—' : `${p.memoryMiB} MiB`}
                         </td>
-                        <td>{owner(p.owner)}</td>
+                        <td>{ownerLink(p.owner)}</td>
                       </tr>
                     ))}
                   </tbody>

@@ -7,7 +7,11 @@ import NodeMonitoring from 'stores/monitoring/node'
 import { computeNodes, readDevices } from './data'
 import { Overview, Nodes, Devices } from './Views'
 import { Inspection, Quotas } from './Operations'
+import { Queue, Policies, Templates } from './Dispatch'
+import Health from './Health'
 import Scheduling from './Scheduling'
+import { endpoint, call } from './schedule'
+import { attachCapacity } from './insights'
 import styles from './index.scss'
 
 const tabs = {
@@ -17,8 +21,71 @@ const tabs = {
   pools: '资源池',
   inventory: '设备管理',
   tasks: '算力任务',
+  queue: '调度队列',
+  policies: '调度策略',
+  templates: '任务模板',
+  health: '设备健康',
+  alerts: '算力告警',
+  faults: '故障记录',
   quotas: '项目配额',
   inspection: '集群巡检',
+}
+
+const groups = [
+  ['资源管理', 'nodes', ['overview', 'nodes', 'inventory', 'pools', 'quotas']],
+  ['调度管理', 'project', ['tasks', 'queue', 'policies', 'templates']],
+  ['监控与运维', 'monitor', ['devices', 'health', 'alerts', 'faults']],
+]
+
+export function ComputeMenu({ cluster, base, section }) {
+  const current = groups.find(([, , keys]) => keys.includes(section))?.[0]
+  const [open, toggle] = useState(current)
+  useEffect(() => toggle(current), [current, section])
+  return (
+    <aside className={styles.rail}>
+      <div className={styles.brand}>
+        <Icon name="cluster" size={32} type="light" />
+        <div>
+          算力中心<small title={cluster}>{cluster}</small>
+        </div>
+      </div>
+      <nav aria-label="算力中心">
+        {groups.map(([label, icon, keys]) => {
+          const expanded = open === label
+          const id = `compute-menu-${keys[0]}`
+          return (
+            <div key={id}>
+              <button
+                type="button"
+                className={styles.group}
+                aria-expanded={expanded}
+                aria-controls={id}
+                data-active={current === label}
+                onClick={() => toggle(expanded ? null : label)}
+              >
+                <Icon name={icon} size={18} />
+                {label}
+                <span aria-hidden="true">
+                  <Icon name="chevron-down" size={16} />
+                </span>
+              </button>
+              <div id={id} hidden={!expanded}>
+                {keys.map(key => (
+                  <Link
+                    key={key}
+                    aria-current={key === section ? 'page' : undefined}
+                    to={`${base}/${key}`}
+                  >
+                    {tabs[key]}
+                  </Link>
+                ))}
+              </div>
+            </div>
+          )
+        })}
+      </nav>
+    </aside>
+  )
 }
 
 export default function Compute({ match, history, location }) {
@@ -64,7 +131,15 @@ export default function Compute({ match, history, location }) {
 
 function Center({ clusters, cluster, section, history, location }) {
   const [project, setProject] = useState('')
-  const interval = section === 'tasks' ? 5 : 30
+  const interval = ['tasks', 'queue'].includes(section) ? 5 : 30
+  const needsCapacity = [
+    'overview',
+    'nodes',
+    'devices',
+    'pools',
+    'tasks',
+    'inventory',
+  ].includes(section)
   const [snapshot, setSnapshot] = useState(null)
   const [busy, setBusy] = useState(false)
   const [refresh, setRefresh] = useState(0)
@@ -78,16 +153,22 @@ function Center({ clusters, cluster, section, history, location }) {
     async function load() {
       setBusy(true)
       try {
-        const [inventory, metrics] = await Promise.all([
+        const [inventory, metrics, capacity] = await Promise.all([
           request.get(nodesApi, { limit: -1 }, {}, err => Promise.reject(err)),
           request
             .get(monitorApi, { view: 'devices' }, {}, () => null)
             .catch(() => null),
+          needsCapacity
+            ? call('get', `${endpoint(cluster)}/capacity`).catch(() => null)
+            : null,
         ])
         if (!active) return
         const cards = metrics ? readDevices(metrics) : []
         setSnapshot({
-          nodes: computeNodes(inventory.items || [], cards),
+          nodes: attachCapacity(
+            computeNodes(inventory.items || [], cards),
+            capacity
+          ),
           time: new Date(),
           monitor:
             !!metrics && !(metrics.results || []).some(series => series.error),
@@ -112,37 +193,12 @@ function Center({ clusters, cluster, section, history, location }) {
       active = false
       clearTimeout(timer)
     }
-  }, [cluster, refresh, interval])
+  }, [cluster, refresh, interval, needsCapacity])
   const nodes = snapshot?.nodes || []
   const nodeFilter = new URLSearchParams(location.search).get('node') || ''
   return (
     <main className={styles.center}>
-      <aside className={styles.rail}>
-        <div className={styles.brand}>
-          <Icon name="cluster" size={26} />
-          算力中心
-        </div>
-        <nav aria-label="算力中心">
-          {Object.entries({
-            资源管理: ['overview', 'nodes', 'inventory', 'pools', 'quotas'],
-            任务管理: ['tasks'],
-            监控与运维: ['devices', 'inspection'],
-          }).map(([label, keys]) => (
-            <div key={label}>
-              <small>{label}</small>
-              {keys.map(key => (
-                <Link
-                  key={key}
-                  aria-current={key === section ? 'page' : undefined}
-                  to={`${base}/${key}`}
-                >
-                  {tabs[key]}
-                </Link>
-              ))}
-            </div>
-          ))}
-        </nav>
-      </aside>
+      <ComputeMenu {...{ cluster, base, section }} />
       <div className={styles.content}>
         <div className={styles.head}>
           <h1>{tabs[section]}</h1>
@@ -193,8 +249,26 @@ function Center({ clusters, cluster, section, history, location }) {
                 无法读取设备监控，请检查监控服务和查看权限。
               </div>
             )}
-            {['pools', 'inventory', 'tasks'].includes(section) ? (
+            {['health', 'alerts', 'faults'].includes(section) ? (
+              <Health
+                key={section}
+                {...{ section, cluster, base, nodes }}
+                time={snapshot.time}
+                refresh={() => setRefresh(x => x + 1)}
+              />
+            ) : section === 'queue' ? (
+              <Queue cluster={cluster} time={snapshot.time} base={base} />
+            ) : section === 'policies' ? (
+              <Policies
+                cluster={cluster}
+                time={snapshot.time}
+                refresh={() => setRefresh(x => x + 1)}
+              />
+            ) : section === 'templates' ? (
+              <Templates {...{ cluster, base, project, setProject, history }} />
+            ) : ['pools', 'inventory', 'tasks'].includes(section) ? (
               <Scheduling
+                draft={location.state?.draft}
                 key={section}
                 {...{ section, cluster, nodes, base, project, setProject }}
                 time={snapshot.time}
@@ -219,6 +293,7 @@ function Center({ clusters, cluster, section, history, location }) {
                 {section === 'devices' && (
                   <Devices
                     nodes={nodes}
+                    base={base}
                     filter={nodeFilter}
                     cluster={cluster}
                     time={snapshot.time}
