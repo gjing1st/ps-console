@@ -28,15 +28,16 @@ module.exports = function(app) {
     changeOrigin: true,
   })
 
+  // http-proxy emits proxyReqWs synchronously, including the first upgrade.
+  wsProxy.on('proxyReqWs', (proxyReq, req) => {
+    const token = (req.headers.cookie || '').match(/(?:^|;)\s*token=([^;]+)/i)
+    if (token) {
+      proxyReq.setHeader('Authorization', `Bearer ${token[1]}`)
+    }
+  })
+
   app.server.on('upgrade', (req, socket, head) => {
     const target = serverConfig.apiServer.wsUrl
-    wsProxy.ws(req, socket, head, { target })
-
-    wsProxy.on('proxyReqWs', (proxyReq, _req) => {
-      const token = _req.headers.cookie.match(
-        new RegExp('(?:^|;)\\s?token=(.*?)(?:;|$)', 'i')
-      )[1]
-      proxyReq.setHeader('Authorization', `Bearer ${token}`)
-    })
+    wsProxy.ws(req, socket, head, { target }, () => socket.destroy())
   })
 }

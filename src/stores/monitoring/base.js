@@ -255,6 +255,17 @@ export default class BaseMonitoringStore {
     fillZero = true,
     ...filters
   }) {
+    if (
+      globals.app.hasClusterModule?.(
+        filters.cluster || this.cluster,
+        'monitoring'
+      ) === false
+    ) {
+      this.isLoading = false
+      this.isRefreshing = false
+      this.data = {}
+      return this.data
+    }
     if (autoRefresh) {
       filters.last = true
       this.isRefreshing = true
@@ -288,6 +299,8 @@ export default class BaseMonitoringStore {
 
   @action
   checkEtcd = async () => {
+    if (globals.app.hasClusterModule?.(this.cluster, 'monitoring') === false)
+      return false
     const api = `apis${
       this.cluster && globals.app.isMultiCluster
         ? `/clusters/${this.cluster}`

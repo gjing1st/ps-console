@@ -109,6 +109,8 @@ function Report({ cluster, section, location, embedded }) {
   )
   const { data: monitor } = useRead(async () => {
     if (!['overview', 'resources'].includes(section)) return {}
+    if (globals.app.hasClusterModule?.(cluster, 'monitoring') === false)
+      return {}
     const end = Math.floor(Date.now() / 1000)
     const kind = section === 'resources' ? 'nodes' : 'cluster'
     const params = {
@@ -219,74 +221,78 @@ function Summary({ cluster, data, monitor, hours, setHours, embedded }) {
           </Link>
         ))}
       </div>
-      <section>
-        <header>
-          <h3>资源使用趋势</h3>
-          <select
-            aria-label="趋势时间范围"
-            value={hours}
-            onChange={e => setHours(+e.target.value)}
-          >
-            {[1, 6, 24].map(h => (
-              <option key={h} value={h}>
-                最近 {h} 小时
-              </option>
-            ))}
-          </select>
-          <Link to={path(cluster, 'resources')}>资源分析 →</Link>
-        </header>
-        <div className={styles.trends}>
-          {[
-            ['cpu', 'CPU'],
-            ['memory', '内存'],
-            ['disk_size', '磁盘'],
-          ].map(([key, label]) => {
-            const points = monitor?.cluster?.[`${key}_utilisation`] || []
-            const last = points[points.length - 1]
-            return (
-              <div key={key} className={styles.trend} data-metric={key}>
-                <div className={styles.trendHeading}>
-                  {label}
-                  <b>{last ? display(Math.round(last[1])) : '—'}</b>
+      {globals.app.hasClusterModule?.(cluster, 'monitoring') === false ? (
+        <p>未启用监控，资源使用趋势不可用。</p>
+      ) : (
+        <section>
+          <header>
+            <h3>资源使用趋势</h3>
+            <select
+              aria-label="趋势时间范围"
+              value={hours}
+              onChange={e => setHours(+e.target.value)}
+            >
+              {[1, 6, 24].map(h => (
+                <option key={h} value={h}>
+                  最近 {h} 小时
+                </option>
+              ))}
+            </select>
+            <Link to={path(cluster, 'resources')}>资源分析 →</Link>
+          </header>
+          <div className={styles.trends}>
+            {[
+              ['cpu', 'CPU'],
+              ['memory', '内存'],
+              ['disk_size', '磁盘'],
+            ].map(([key, label]) => {
+              const points = monitor?.cluster?.[`${key}_utilisation`] || []
+              const last = points[points.length - 1]
+              return (
+                <div key={key} className={styles.trend} data-metric={key}>
+                  <div className={styles.trendHeading}>
+                    {label}
+                    <b>{last ? display(Math.round(last[1])) : '—'}</b>
+                  </div>
+                  {last ? (
+                    <>
+                      <svg
+                        role="img"
+                        aria-label={`${label} 使用率趋势`}
+                        viewBox="0 0 300 64"
+                        preserveAspectRatio="none"
+                      >
+                        <path
+                          stroke="currentColor"
+                          vectorEffect="non-scaling-stroke"
+                          strokeWidth="2"
+                          fill="none"
+                          d={points
+                            .map(
+                              ([t, v], i) =>
+                                `${(i && t - points[i - 1][0] <= hours * 120
+                                  ? 'L'
+                                  : 'M') +
+                                  (300 - (last[0] - t) / (hours * 12))},${62 -
+                                  Math.min(100, Math.max(0, v)) * 0.6}`
+                            )
+                            .join(' ')}
+                        />
+                      </svg>
+                      <small>
+                        {new Date(points[0][0] * 1000).toLocaleTimeString()} —{' '}
+                        {new Date(last[0] * 1000).toLocaleTimeString()}
+                      </small>
+                    </>
+                  ) : (
+                    <small>暂无指标，请检查监控和访问权限</small>
+                  )}
                 </div>
-                {last ? (
-                  <>
-                    <svg
-                      role="img"
-                      aria-label={`${label} 使用率趋势`}
-                      viewBox="0 0 300 64"
-                      preserveAspectRatio="none"
-                    >
-                      <path
-                        stroke="currentColor"
-                        vectorEffect="non-scaling-stroke"
-                        strokeWidth="2"
-                        fill="none"
-                        d={points
-                          .map(
-                            ([t, v], i) =>
-                              `${(i && t - points[i - 1][0] <= hours * 120
-                                ? 'L'
-                                : 'M') +
-                                (300 - (last[0] - t) / (hours * 12))},${62 -
-                                Math.min(100, Math.max(0, v)) * 0.6}`
-                          )
-                          .join(' ')}
-                      />
-                    </svg>
-                    <small>
-                      {new Date(points[0][0] * 1000).toLocaleTimeString()} —{' '}
-                      {new Date(last[0] * 1000).toLocaleTimeString()}
-                    </small>
-                  </>
-                ) : (
-                  <small>暂无指标，请检查监控和访问权限</small>
-                )}
-              </div>
-            )
-          })}
-        </div>
-      </section>
+              )
+            })}
+          </div>
+        </section>
+      )}
       {embedded && (
         <section>
           <header>

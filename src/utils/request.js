@@ -104,14 +104,10 @@ function buildRequest({
     request.body = JSON.stringify(params)
   }
 
-  let responseHandler = handleResponse
-
-  if (typeof handler === 'function') {
-    responseHandler = handler
-  }
-
   return fetch(getClusterUrl(requestURL), request).then(resp =>
-    responseHandler(resp, reject, request)
+    typeof handler === 'function'
+      ? handler(resp, reject, request)
+      : handleResponse(resp, reject, request, url)
   )
 }
 
@@ -151,10 +147,14 @@ function createURL(path) {
  * @returns {Promise}
  * @private
  */
-function handleResponse(response, reject, request = {}) {
+function handleResponse(response, reject, request = {}, url = '') {
   const redirect = response.redirected
   if (redirect) {
     window.location.replace(response.url)
+    // A successful sign-in navigates to the dashboard or first-login screen.
+    if (response.ok && (url === 'login' || url.startsWith('/oauth/login/'))) {
+      return response
+    }
     return Promise.reject()
   }
 

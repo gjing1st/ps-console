@@ -477,7 +477,11 @@ export default class Nodes extends React.Component {
         isHideable: true,
         render: this.renderMemoryTooltip,
       },
-    ]
+    ].filter(
+      column =>
+        globals.app.hasClusterModule(this.cluster, 'monitoring') !== false ||
+        !['cpu', 'memory', 'pods', 'accelerator_memory'].includes(column.key)
+    )
   }
 
   renderCPUTooltip = record => {

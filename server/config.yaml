@@ -198,12 +198,14 @@ client:
           children:
             - {
                 name: monitor-cluster,
+                clusterModule: monitoring,
                 title: CLUSTER_STATUS,
                 icon: linechart,
                 authKey: monitoring,
               }
             - {
                 name: monitor-resource,
+                clusterModule: monitoring,
                 title: APPLICATION_RESOURCE_PL,
                 icon: linechart,
                 authKey: monitoring,
@@ -222,6 +224,7 @@ client:
               }
             - {
                 name: custom-monitoring,
+                clusterModule: monitoring,
                 title: CUSTOM_MONITORING,
               }
         - name: cluster-settings
@@ -430,6 +433,7 @@ client:
               }
             - {
                 name: custom-monitoring,
+                clusterModule: monitoring,
                 title: CUSTOM_MONITORING,
               }
         - name: settings

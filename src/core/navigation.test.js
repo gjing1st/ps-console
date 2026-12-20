@@ -19,7 +19,7 @@ function items(navs) {
 
 beforeEach(() => {
   globals.app = new GlobalValue()
-  globals.ksConfig = { ksVersion: 'v0.0.0', alerting: true }
+  globals.ksConfig = { ksVersion: 'v0.0.0', monitoring: true, alerting: true }
   globals.user = {
     clusterRules: { default: {} },
     projectRules: { default: { demo: {} } },
@@ -51,5 +51,27 @@ test('disabled alerting and missing permissions still hide entries', () => {
   const names = items(globals.app.getClusterNavs('default')).map(i => i.name)
   for (const name of ['alerts', 'alert-rules', 'serviceaccounts']) {
     expect(names).not.toContain(name)
+  }
+})
+
+test('core-only clusters keep resource navigation without monitoring', () => {
+  globals.ksConfig.monitoring = false
+  globals.ksConfig.alerting = false
+  const cluster = items(globals.app.getClusterNavs('default'))
+  const project = items(
+    globals.app.getProjectNavs({ cluster: 'default', project: 'demo' })
+  )
+  for (const navs of [cluster, project]) {
+    const names = navs.map(i => i.name)
+    expect(names).toContain('serviceaccounts')
+    for (const name of [
+      'alerts',
+      'alert-rules',
+      'monitor-cluster',
+      'monitor-resource',
+      'custom-monitoring',
+    ]) {
+      expect(names).not.toContain(name)
+    }
   }
 })

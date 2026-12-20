@@ -60,13 +60,19 @@ export default class Dashboard extends React.Component {
               <ClusterInfo cluster={detail} version={this.cluster.version} />
             )}
             <ServiceComponents cluster={match.params.cluster} />
-            <ResourcesUsage cluster={match.params.cluster} />
+            {globals.app.hasClusterModule(
+              match.params.cluster,
+              'monitoring'
+            ) && <ResourcesUsage cluster={match.params.cluster} />}
             {globals.app.isPlatformAdmin && (
               <Tools cluster={match.params.cluster} />
             )}
           </Column>
           <Column className="is-narrow is-4">
-            <KubernetesStatus cluster={match.params.cluster} />
+            {globals.app.hasClusterModule(
+              match.params.cluster,
+              'monitoring'
+            ) && <KubernetesStatus cluster={match.params.cluster} />}
             <ClusterNodes cluster={match.params.cluster} />
           </Column>
         </Columns>

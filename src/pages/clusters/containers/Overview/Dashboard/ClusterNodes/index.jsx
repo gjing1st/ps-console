@@ -31,7 +31,9 @@ export default class ClusterNodes extends Component {
         <div className={styles.status}>
           <NodesStatus />
         </div>
-        <NodesTop5 {...this.props} />
+        {globals.app.hasClusterModule(this.props.cluster, 'monitoring') && (
+          <NodesTop5 {...this.props} />
+        )}
       </Panel>
     )
   }
