@@ -47,34 +47,24 @@ export default class Ports extends React.Component {
   }
 
   portsValidator = (rule, value, callback) => {
-    if (!value) {
-      return callback()
+    if (!value || !value.length) {
+      return this.props.withService
+        ? callback({ message: t('PORT_EMPTY') })
+        : callback()
     }
 
-    if (value.length > 0) {
-      const names = []
-      value.forEach(item => {
-        if (
-          !item.name ||
-          !item.containerPort ||
-          (this.props.withService && !item.servicePort)
-        ) {
-          return callback({ message: t('INVALID_PORT') })
-        }
-
-        if (names.includes(item.name)) {
-          return callback({ message: t('PORT_INPUT_DESC') })
-        }
-
-        if (
-          item.name &&
-          (item.name.length > 15 || !PATTERN_PORT_NAME.test(item.name))
-        ) {
-          return callback({ message: t('WORKLOAD_PORT_NAME_DESC') })
-        }
-
-        names.push(item.name)
-      })
+    const names = new Set()
+    for (const item of value) {
+      if (!this.checkContainerPortValid(item)) {
+        return callback({ message: t('INVALID_PORT') })
+      }
+      if (names.has(item.name)) {
+        return callback({ message: t('PORT_INPUT_DESC') })
+      }
+      if (item.name.length > 15 || !PATTERN_PORT_NAME.test(item.name)) {
+        return callback({ message: t('WORKLOAD_PORT_NAME_DESC') })
+      }
+      names.add(item.name)
     }
 
     callback()
@@ -114,7 +104,11 @@ export default class Ports extends React.Component {
     return (
       <Form.Group
         className={className}
-        label={t('PORT_SETTINGS')}
+        label={
+          withService
+            ? t('PORT_SETTINGS')
+            : `${t('PORT_SETTINGS')} (${t('OPTIONAL')})`
+        }
         desc={t('PORT_SETTINGS_DESC')}
       >
         <Form.Item
@@ -125,6 +119,7 @@ export default class Ports extends React.Component {
         >
           <ArrayInput
             name={`${this.prefix}ports`}
+            defaultValue={withService ? undefined : []}
             itemType="object"
             addText={t('ADD_PORT')}
             checkItemValid={this.checkContainerPortValid}

@@ -63,6 +63,10 @@ export default class ContainerPort extends React.Component {
     this.triggerChange()
   }
 
+  componentWillUnmount() {
+    this.triggerChange.cancel()
+  }
+
   static getDerivedStateFromProps(props, state) {
     if (props.value !== state.propsValue) {
       return getStateFromProps(props)

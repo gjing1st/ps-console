@@ -151,6 +151,9 @@ export default class ContaineForm extends React.Component {
           data.ports = data.ports.filter(
             item => item.name && item.containerPort
           )
+          if (!data.ports.length) {
+            delete data.ports
+          }
         }
 
         if (isEmpty(data.lifecycle)) {
