@@ -1,0 +1,94 @@
+import React from 'react'
+import { render, unmountComponentAtNode } from 'react-dom'
+import { act } from 'react-dom/test-utils'
+import { MemoryRouter } from 'react-router-dom'
+import { TextDecoder, TextEncoder } from 'util'
+import AI from './AI'
+import { summarize, exportSheet } from './Accounting'
+import { stream } from './Chat'
+
+jest.mock('utils/events', () => ({ eventKeys: {} }))
+
+test('aggregates utilization by observed card time, excluding missing telemetry', () => {
+  const rows = summarize(
+    [
+      { namespace: 'demo', cards: 2, observed: 1, busy: 80, idle: 0 },
+      { namespace: 'demo', cards: 1, observed: 0.5, busy: 0, idle: 0.5 },
+    ],
+    'namespace'
+  )
+  expect(rows).toEqual([
+    { id: 'demo', cards: 3, observed: 1.5, busy: 80, idle: 0.5 },
+  ])
+  expect(exportSheet([['a&b', '<tag>', 2]])).toContain('a&amp;b')
+  expect(exportSheet([['<tag>']])).not.toContain('<tag>')
+})
+
+test('handles split UTF-8 and split SSE records', async () => {
+  global.TextDecoder = TextDecoder
+  const data = new TextEncoder().encode(
+    'data: {"answer":"你好"}\r\n\r\ndata: [DONE]\n'
+  )
+  let i = 0
+  const chunks = []
+  await stream(
+    {
+      read: async () => ({ done: i >= data.length, value: data.slice(i, ++i) }),
+    },
+    v => chunks.push(v)
+  )
+  expect(chunks).toEqual([{ answer: '你好' }])
+})
+
+test('renders the model, deployment, monitoring, chat and accounting pages', async () => {
+  globals.app = { isMultiCluster: false }
+  const root = document.createElement('div')
+  const obj = {
+    metadata: { name: 'qwen', generation: 1, uid: 'test' },
+    status: {
+      observedGeneration: 1,
+      phase: 'Ready',
+      endpoint: 'http://ai-qwen.demo.svc:8000/v1',
+    },
+    spec: { model: 'qwen', claim: 'models', version: 'v1', replicas: 1 },
+  }
+  global.request = {
+    get: jest.fn(async url => {
+      if (url.endsWith('/settings'))
+        return { projects: ['demo'], image: 'local/vllm:v0.11.0' }
+      if (url.includes('/metrics/'))
+        return { metrics: { input: 45, output: 0 } }
+      if (url.includes('/usage?'))
+        return { items: [{ namespace: 'demo', node: 'node1', cards: 3 }] }
+      return { items: [obj] }
+    }),
+  }
+  for (const [section, expected] of Object.entries({
+    models: '注册模型',
+    serving: '部署服务',
+    inference: '45 Token/s',
+    playground: 'OpenAI',
+    usage: '分配与使用',
+    ranking: 'demo',
+    efficiency: 'node1',
+  })) {
+    await act(async () => {
+      render(
+        <MemoryRouter>
+          <AI
+            key={section}
+            section={section}
+            project="demo"
+            cluster="default"
+            time={1}
+            nodes={[]}
+          />
+        </MemoryRouter>,
+        root
+      )
+      await new Promise(r => setTimeout(r, 10))
+    })
+    expect(root.textContent).toContain(expected)
+  }
+  unmountComponentAtNode(root)
+})

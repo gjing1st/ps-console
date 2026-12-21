@@ -61,6 +61,23 @@ test('opens compute overview, nodes and selected card history through the actual
     get: jest.fn(async (url, params) => {
       if (url.includes('resources.kubesphere.io')) return { items: [item] }
       if (params.start) return { results: [] }
+      if (url.endsWith('/configmaps'))
+        return {
+          items: [
+            {
+              metadata: { uid: 'tpl', name: 'ps-template-t4' },
+              data: {
+                spec: JSON.stringify({
+                  kind: 'Job',
+                  count: 1,
+                  image: 'registry.local/team/train:1',
+                  priority: 'high',
+                  pool: 'pool1',
+                }),
+              },
+            },
+          ],
+        }
       if (url.endsWith('/inspections'))
         return {
           time: new Date(),
@@ -92,10 +109,41 @@ test('opens compute overview, nodes and selected card history through the actual
           ],
         }
       if (url.endsWith('/pools'))
-        return { items: [{ name: 'pool1', enabled: true }] }
+        return {
+          items: ['pool1', 'pool2'].map(name => ({
+            name,
+            title: '训练池',
+            enabled: true,
+          })),
+        }
       if (url.endsWith('/tasks'))
         return {
           items: [
+            {
+              uid: 'queued',
+              name: 'queued-job',
+              namespace: 'test',
+              queued: true,
+              status: 'Pending',
+              priority: 1000,
+              resources: { 'nvidia.com/gpu': 1 },
+            },
+            {
+              uid: 'waiting',
+              namespace: 'ai',
+              name: 'startup',
+              status: 'PodInitializing',
+              pending: true,
+              waitingSeconds: 970,
+              timing: {
+                queue: 70,
+                startup: 900,
+                timeout: true,
+                initContainer: 'setup',
+              },
+              diagnosis: '查看初始化容器日志',
+              resources: { 'nvidia.com/gpu': 1 },
+            },
             {
               uid: 'podid',
               namespace: 'ai',
@@ -148,6 +196,30 @@ test('opens compute overview, nodes and selected card history through the actual
         await settle()
       })
     }
+    const group = label =>
+      Array.from(root.querySelectorAll('nav button')).find(
+        b => b.textContent === label
+      )
+    const toggle = async label =>
+      act(async () => {
+        group(label).click()
+        await settle()
+      })
+    expect(
+      root.querySelectorAll('nav button[aria-expanded="true"]')
+    ).toHaveLength(0)
+    await toggle('资源管理')
+    await toggle('资源管理')
+    expect(group('资源管理').getAttribute('aria-expanded')).toBe('false')
+    await toggle('资源管理')
+    expect(root.textContent).not.toContain('设备排行')
+    expect(
+      root.querySelectorAll('[aria-label="集群趋势指标"] button')
+    ).toHaveLength(4)
+    await follow('设备管理')
+    expect(root.textContent).toContain('demo / train / main')
+    expect(root.textContent).toContain('python3')
+    expect(root.textContent).not.toContain('hidden-process')
     await follow('算力节点')
     expect(root.textContent).toContain('A100')
     expect(root.textContent).not.toContain('old-model')
@@ -158,13 +230,43 @@ test('opens compute overview, nodes and selected card history through the actual
     expect(root.textContent).toContain('python3')
     expect(root.textContent).not.toContain('hidden-process')
     expect(root.textContent).toContain('来源待确认')
-    await follow('集群巡检')
-    expect(root.textContent).toContain('磁盘压力')
-    expect(root.textContent).toContain('5.4.0')
+    expect(group('监控与运维').getAttribute('aria-expanded')).toBe('true')
+    await follow('设备健康')
+    expect(root.textContent).toContain('缺少温度数据')
+    expect(root.querySelector('a[href*="/inspection"]')).toBeTruthy()
+    expect(
+      Array.from(root.querySelectorAll('button')).filter(
+        b => b.textContent === '隔离节点'
+      )
+    ).toHaveLength(1)
+    await follow('算力告警')
+    expect(root.textContent).toContain('登记故障')
+    await follow('故障记录')
+    expect(root.textContent).toContain('条未关闭')
+    await toggle('调度管理')
+    await follow('调度策略')
+    expect(root.textContent).toContain('集中放置')
+    await follow('任务模板')
+    expect(root.textContent).toContain('项目任务模板')
+    await act(async () => {
+      Array.from(root.querySelectorAll('button'))
+        .find(b => b.textContent === '使用模板')
+        .click()
+      await settle()
+    })
+    expect(root.querySelector('input[aria-label="容器镜像"]').value).toBe(
+      'registry.local/team/train:1'
+    )
+    expect(root.querySelector('input[aria-label="任务名称"]').value).toMatch(
+      /^t4-/
+    )
+    await follow('调度队列')
+    expect(root.textContent).toContain('待调度整卡 Pod · 1')
+    expect(root.textContent).toContain('queued-job')
+    await toggle('资源管理')
     await follow('项目配额')
     expect(root.textContent).toContain('research')
     expect(root.textContent).toContain('2 / 4')
-    await follow('算力任务')
     const click = async title => {
       await act(async () => {
         Array.from(root.querySelectorAll('button'))
@@ -173,6 +275,34 @@ test('opens compute overview, nodes and selected card history through the actual
         await settle()
       })
     }
+    await follow('资源池')
+    const select = label => root.querySelector(`select[aria-label="${label}"]`)
+    expect(select('目标资源池')).toBeNull()
+    await click('管理节点')
+    expect(select('目标资源池').value).toBe('pool1')
+    const change = (name, value) =>
+      act(() => {
+        const input = select(name)
+        input.value = value
+        input.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+    change('选择节点', 'node1')
+    expect(root.textContent).toContain('→ 训练池（pool1）')
+    change('目标资源池', 'pool2')
+    expect(select('选择节点').value).toBe('')
+    expect(root.querySelector('input[aria-label="型号标签"]').value).toBe('')
+    expect(
+      Array.from(root.querySelectorAll('button')).find(
+        b => b.textContent === '加入「训练池」'
+      ).disabled
+    ).toBe(true)
+    await toggle('调度管理')
+    await follow('算力任务')
+    expect(root.textContent).toContain('启动超时')
+    expect(root.textContent).toContain('初始化日志')
+    expect(root.textContent).toContain('1 分 10 秒')
+    expect(root.textContent).toContain('查看初始化容器日志')
+    expect(root.querySelector('a[href*="pods?pod=ai%2Fstartup"]')).toBeTruthy()
     await click('run1')
     await click('日志')
     expect(root.textContent).toContain('training started')

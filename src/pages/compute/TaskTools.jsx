@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react'
 import PodMonitor from 'stores/monitoring/pod'
 import { safeDump, safeLoad } from 'js-yaml'
 import { Link } from 'react-router-dom'
+import { status } from './insights'
 import { call, core, endpoint, managedKey, workload } from './schedule'
 import confirmAction from './confirmAction'
 import styles from './index.scss'
@@ -37,7 +38,11 @@ export function Options({ form, set, option, nodes }) {
     )
   }
   const candidates = nodes.filter(
-    n => n.pool === form.pool && n.model === option?.model && n.hostname
+    n =>
+      !n.isolated &&
+      n.pool === form.pool &&
+      n.model === option?.model &&
+      n.hostname
   )
   function preview() {
     try {
@@ -276,9 +281,19 @@ function Usage({ cluster, task, nodes, time }) {
   )
 }
 
-export function TaskDetail({ task, base, cluster, time, close, nodes }) {
-  const [tab, setTab] = useState('概况')
-  const [container, setContainer] = useState(task.containers?.[0] || '')
+export function TaskDetail({
+  initialTab,
+  task,
+  base,
+  cluster,
+  time,
+  close,
+  nodes,
+}) {
+  const [tab, setTab] = useState(initialTab || '概况')
+  const [container, setContainer] = useState(
+    task.timing?.initContainer || task.containers?.[0] || ''
+  )
   const [result, setResult] = useState(null)
   const [error, setError] = useState('')
   const { name, namespace, uid } = task
@@ -343,6 +358,11 @@ export function TaskDetail({ task, base, cluster, time, close, nodes }) {
           value={container}
           onChange={e => setContainer(e.target.value)}
         >
+          {task.timing?.initContainer && (
+            <option value={task.timing.initContainer}>
+              初始化 · {task.timing.initContainer}
+            </option>
+          )}
           {task.containers?.map(c => (
             <option key={c}>{c}</option>
           ))}
@@ -366,7 +386,10 @@ export function TaskDetail({ task, base, cluster, time, close, nodes }) {
         <>
           <h3>
             创建于 {new Date(data.metadata.creationTimestamp).toLocaleString()}{' '}
-            · {data.status.phase}
+            ·{' '}
+            {status[task.status] ||
+              status[data.status.phase] ||
+              data.status.phase}
           </h3>
           <Usage {...{ cluster, task, nodes, time }} />
           <small>
@@ -558,7 +581,7 @@ export function WorkloadHistory({ item, cluster, time, open }) {
                   })
                 }
               >
-                {p.metadata.name} · {p.status.phase}
+                {p.metadata.name} · {status[p.status.phase] || p.status.phase}
               </button>
             ))}
             {!data.owned.length && <small>没有保留的 Pod</small>}

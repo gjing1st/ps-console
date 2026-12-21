@@ -30,6 +30,11 @@ export function readDevices(response, history = false) {
         })
       }
       const device = devices.get(id)
+      if (device.uuid && labels.UUID && device.uuid !== labels.UUID) {
+        device.conflict = true
+        return
+      }
+      device.uuid = device.uuid || labels.UUID
       device.model = labels.modelName || labels.model_name || device.model
       if (history) {
         device[match[2]] = sample.values || []
@@ -41,9 +46,9 @@ export function readDevices(response, history = false) {
       }
     })
   })
-  return [...devices.values()].sort((a, b) =>
-    a.id.localeCompare(b.id, undefined, { numeric: true })
-  )
+  return [...devices.values()]
+    .filter(d => !d.conflict)
+    .sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }))
 }
 
 export function computeNodes(items, devices) {
@@ -72,7 +77,17 @@ export function computeNodes(items, devices) {
       )
       return {
         name,
+        isolated: metadata.labels?.['compute.panshu.io/isolated'] === 'true',
+        uid: metadata.uid,
+        version: metadata.resourceVersion,
+        capacity: status.capacity || {},
         deviceLabels: labels,
+        system: status.nodeInfo || {},
+        taints: spec?.taints || [],
+        cuda: ['major', 'minor']
+          .map(k => metadata.labels?.[`nvidia.com/cuda.runtime.${k}`])
+          .filter(Boolean)
+          .join('.'),
         driver: driver[0] ? driver.filter(Boolean).join('.') : null,
         hostname: metadata.labels?.['kubernetes.io/hostname'],
         pool: metadata.labels?.['compute.panshu.io/pool'],
@@ -89,7 +104,11 @@ export function computeNodes(items, devices) {
     })
     .filter(
       node =>
-        node.pool || node.resources.length || node.cards.length || node.models
+        node.isolated ||
+        node.pool ||
+        node.resources.length ||
+        node.cards.length ||
+        node.models
     )
 }
 

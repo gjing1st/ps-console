@@ -16,15 +16,15 @@ export function wholeResource(node) {
 
 export function available(node) {
   const r = wholeResource(node)
-  return r && node.state === '就绪'
-    ? Math.max(0, r.allocatable - r.allocated)
-    : 0
+  if (!r || node.isolated || node.state !== '就绪' || !node.pool || !node.model)
+    return 0
+  return r.capacityInfo?.eligible ?? null
 }
 
 export function choices(nodes, pool) {
   const options = new Map()
   nodes
-    .filter(n => n.pool === pool && n.model)
+    .filter(n => n.pool === pool && !n.isolated && n.model)
     .forEach(n => {
       const r = wholeResource(n)
       if (!r) return
@@ -39,8 +39,10 @@ export function choices(nodes, pool) {
         capacity: 0,
       }
       option.capacity = Math.max(option.capacity, r.allocatable)
-      option.free += available(n)
-      option.max = Math.max(option.max, available(n))
+      const count = available(n)
+      option.free =
+        option.free == null || count == null ? null : option.free + count
+      option.max = Math.max(option.max, count ?? 0)
       options.set(id, option)
     })
   return [...options.values()]
@@ -83,6 +85,46 @@ export function workload(form, option) {
     ],
     containers: [container],
     restartPolicy: job ? 'Never' : 'Always',
+  }
+  const priority = form.priority || 'normal'
+  if (!['normal', 'low', 'high'].includes(priority))
+    throw new Error('不支持的优先级')
+  if (priority !== 'normal')
+    spec.priorityClassName = `panshu-compute-${priority}`
+  spec.affinity = {
+    nodeAffinity: {
+      requiredDuringSchedulingIgnoredDuringExecution: {
+        nodeSelectorTerms: [
+          {
+            matchExpressions: [
+              {
+                key: 'compute.panshu.io/isolated',
+                operator: 'NotIn',
+                values: ['true'],
+              },
+            ],
+          },
+        ],
+      },
+    },
+  }
+  if (['pack', 'spread'].includes(option.placement)) {
+    const k = option.placement === 'pack' ? 'podAffinity' : 'podAntiAffinity'
+    spec.affinity[k] = {
+      preferredDuringSchedulingIgnoredDuringExecution: [
+        {
+          weight: 100,
+          podAffinityTerm: {
+            topologyKey: 'kubernetes.io/hostname',
+            namespaceSelector: {},
+            labelSelector: {
+              matchLabels: { [poolKey]: pool },
+              matchExpressions: [{ key: managedKey, operator: 'Exists' }],
+            },
+          },
+        },
+      ],
+    }
   }
   if (form.mode === 'Development') {
     container.stdin = true

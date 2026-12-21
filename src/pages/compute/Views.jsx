@@ -10,6 +10,8 @@ import {
   ResponsiveContainer,
 } from 'recharts'
 import NodeMonitoring from 'stores/monitoring/node'
+import { Drawer, Efficiency } from './InsightPanels'
+import { estimate } from './insights'
 import { formatGiB } from '../clusters/containers/Nodes/accelerators'
 import { byKind, distribution, historyPoints, metrics } from './dashboard'
 import { totals, readDevices, trend } from './data'
@@ -55,7 +57,9 @@ const charts = [
   ['temperature', '最高温度', ' °C', '#c87515'],
   ['power', '总功耗', ' W', '#7959bc'],
 ]
-function Trends({ cluster, time, kind }) {
+function Trends({ cluster, time, kind, base }) {
+  const [metric, setMetric] = useState('utilization')
+  const [key, name, suffix, color] = charts.find(([k]) => k === metric)
   const [hours, setHours] = useState(1)
   const [result, setResult] = useState({})
   useEffect(() => {
@@ -107,7 +111,7 @@ function Trends({ cluster, time, kind }) {
   return (
     <section>
       <h2>
-        {kind} 算力趋势
+        {kind} 算力趋势 · 集群汇总
         <select
           aria-label="趋势时间范围"
           value={hours}
@@ -120,6 +124,20 @@ function Trends({ cluster, time, kind }) {
           ))}
         </select>
       </h2>
+      <div className={styles.trendToolbar}>
+        <div className={styles.segment} role="group" aria-label="集群趋势指标">
+          {charts.map(([k, title]) => (
+            <button
+              key={k}
+              aria-pressed={metric === k}
+              onClick={() => setMetric(k)}
+            >
+              {title}
+            </button>
+          ))}
+        </div>
+        <Link to={`${base}/devices`}>单卡监控 →</Link>
+      </div>
       {result.hours !== hours ? (
         <p>正在读取历史指标…</p>
       ) : result.error ? (
@@ -128,50 +146,47 @@ function Trends({ cluster, time, kind }) {
         <>
           {result.partial && <small>部分历史指标读取失败</small>}
           <div className={styles.charts}>
-            {charts.map(([key, name, suffix, color]) => (
-              <div key={key}>
-                <b>{name}</b>
-                {result.points.some(p => p[key] != null) ? (
-                  <ResponsiveContainer width="100%" height={155}>
-                    <LineChart
-                      data={result.points}
-                      margin={{ top: 10, right: 20, bottom: 0, left: 0 }}
-                    >
-                      <CartesianGrid vertical={false} stroke="#e8eef5" />
-                      <XAxis
-                        dataKey="time"
-                        type="number"
-                        domain={['dataMin', 'dataMax']}
-                        tickFormatter={label}
-                        minTickGap={20}
-                        tickLine={false}
-                      />
-                      <YAxis
-                        domain={[0, suffix === '%' ? 100 : 'auto']}
-                        unit={suffix}
-                        width={72}
-                        tickLine={false}
-                        axisLine={false}
-                      />
-                      <Tooltip
-                        labelFormatter={label}
-                        formatter={v => unit(v, suffix)}
-                      />
-                      <Line
-                        dataKey={key}
-                        name={name}
-                        stroke={color}
-                        strokeWidth={2}
-                        dot={false}
-                        isAnimationActive={false}
-                      />
-                    </LineChart>
-                  </ResponsiveContainer>
-                ) : (
-                  <p>暂无数据</p>
-                )}
-              </div>
-            ))}
+            <div key={key}>
+              {result.points.some(p => p[key] != null) ? (
+                <ResponsiveContainer width="100%" height={210}>
+                  <LineChart
+                    data={result.points}
+                    margin={{ top: 10, right: 20, bottom: 0, left: 0 }}
+                  >
+                    <CartesianGrid vertical={false} stroke="#e8eef5" />
+                    <XAxis
+                      dataKey="time"
+                      type="number"
+                      domain={['dataMin', 'dataMax']}
+                      tickFormatter={label}
+                      minTickGap={20}
+                      tickLine={false}
+                    />
+                    <YAxis
+                      domain={[0, suffix === '%' ? 100 : 'auto']}
+                      unit={suffix}
+                      width={72}
+                      tickLine={false}
+                      axisLine={false}
+                    />
+                    <Tooltip
+                      labelFormatter={label}
+                      formatter={v => unit(v, suffix)}
+                    />
+                    <Line
+                      dataKey={key}
+                      name={name}
+                      stroke={color}
+                      strokeWidth={2}
+                      dot={false}
+                      isAnimationActive={false}
+                    />
+                  </LineChart>
+                </ResponsiveContainer>
+              ) : (
+                <p>暂无数据</p>
+              )}
+            </div>
           </div>
           <small>
             按各采样时刻上报的整卡统计，显存使用率按容量加权。缺少采样的时段留空。
@@ -247,7 +262,6 @@ function Breakdown({ nodes, base }) {
 
 export function Overview({ nodes, base, cluster, time }) {
   const [selected, setSelected] = useState('GPU')
-  const [rank, setRank] = useState('utilization')
   const sets = ['GPU', 'NPU']
     .map(kind => ({ kind, list: byKind(nodes, kind) }))
     .filter(s => s.list.length)
@@ -258,6 +272,10 @@ export function Overview({ nodes, base, cluster, time }) {
   const { allocated, capacity, remaining } = totals(whole)
   const expected = list.reduce((v, n) => v + n.expected, 0)
   const m = metrics(cards, expected)
+  const estimates = list
+    .filter(n => n.resources.some(r => !r.partitioned))
+    .map(estimate)
+  const unknown = estimates.filter(e => e.value == null).length
   const stats = [
     [
       `${kind} 就绪节点`,
@@ -269,6 +287,18 @@ export function Overview({ nodes, base, cluster, time }) {
       '已分配整卡',
       whole.length ? allocated : '—',
       `分配率 ${percent(capacity ? (100 * allocated) / capacity : null)}`,
+    ],
+    [
+      '池内可调度估算',
+      !estimates.length || unknown
+        ? '—'
+        : estimates.reduce((s, e) => s + e.value, 0),
+      unknown ? `${unknown} 台节点数据不足` : '已启用资源池内的整卡',
+    ],
+    [
+      '待核查节点',
+      list.filter(n => n.check).length,
+      '无整卡申请但显存占用 ≥ 1 GiB',
     ],
     ['剩余整卡', whole.length ? remaining : '—', '未被 Pod 申请'],
     [
@@ -284,10 +314,6 @@ export function Overview({ nodes, base, cluster, time }) {
         : '暂无显存数据',
     ],
   ]
-  const top = cards
-    .filter(c => c[rank] != null)
-    .sort((a, b) => b[rank] - a[rank])
-    .slice(0, 5)
   return (
     <div className={styles.dashboard}>
       {sets.length > 1 && (
@@ -318,37 +344,12 @@ export function Overview({ nodes, base, cluster, time }) {
           </section>
         ))}
       </div>
+      <div className={styles.summaryLine}>
+        剩余整卡包含未入池节点。池内可调度估算排除暂停、隔离、未就绪、需容忍污点及共享设备，显存占用仅作提示。实际调度还受项目配额、单
+        Pod 限额和亲和性影响。
+      </div>
       <Breakdown nodes={list} base={base} />
-      <Trends key={cluster + kind} {...{ cluster, time, kind }} />
-      <section>
-        <h2>
-          设备排行 · 前 5
-          <select
-            aria-label="排行指标"
-            value={rank}
-            onChange={e => setRank(e.target.value)}
-          >
-            {Object.entries({
-              utilization: '利用率',
-              memory_used_bytes: '显存用量',
-              temperature: '温度',
-              power_watts: '功耗',
-            }).map(([key, name]) => (
-              <option key={key} value={key}>
-                {name}
-              </option>
-            ))}
-          </select>
-          <Link to={`${base}/devices`}>查看单卡监控 →</Link>
-        </h2>
-        {!top.length ? (
-          <p>暂无该指标数据</p>
-        ) : rank === 'utilization' && !top[0].utilization ? (
-          <p>当前已采集的设备利用率均为 0%，可切换查看显存、温度或功耗。</p>
-        ) : (
-          <CardTable cards={top} />
-        )}
-      </section>
+      <Trends key={cluster + kind} {...{ cluster, time, kind, base }} />
     </div>
   )
 }
@@ -359,9 +360,14 @@ export function Nodes({ nodes, base }) {
   const types = ['GPU', 'NPU'].flatMap(kind =>
     byKind(nodes, kind).map(n => ({ ...n, kind }))
   )
+  const [pool, setPool] = useState('*')
+  const [detail, setDetail] = useState('')
+  const current = types.find(n => `${n.name}/${n.kind}` === detail)
+  const pools = new Map(types.map(n => [n.pool || '', n.poolLabel]))
   const warnings = types.filter(n => n.check).length
   const rows = types.filter(
     n =>
+      (pool === '*' || pool === (n.pool || '')) &&
       (!checkOnly || n.check) &&
       [n.name, n.ip, n.models, n.kind]
         .join(' ')
@@ -372,6 +378,18 @@ export function Nodes({ nodes, base }) {
     <section className={styles.inventory}>
       <h2>
         算力节点 · {new Set(rows.map(r => r.name)).size}
+        <select
+          aria-label="筛选资源池"
+          value={pool}
+          onChange={e => setPool(e.target.value)}
+        >
+          <option value="*">全部资源池</option>
+          {Array.from(pools, ([id, name]) => (
+            <option key={id} value={id}>
+              {name}
+            </option>
+          ))}
+        </select>
         {(warnings > 0 || checkOnly) && (
           <button
             aria-pressed={checkOnly}
@@ -399,8 +417,8 @@ export function Nodes({ nodes, base }) {
               '剩余',
               '平均利用率',
               '显存用量',
-              '最高温度',
-              '总功耗',
+              '资源池',
+              '可调度估算',
               '',
             ].map(title => (
               <th key={title}>{title}</th>
@@ -410,11 +428,17 @@ export function Nodes({ nodes, base }) {
         <tbody>
           {rows.map(n => {
             const link = `${base}/devices?node=${encodeURIComponent(n.name)}`
+            const est = estimate(n)
             const m = n.usage
             return (
               <tr key={n.name + n.kind}>
                 <td>
-                  <Link to={link}>{n.name}</Link>
+                  <button
+                    title="查看节点详情"
+                    onClick={() => setDetail(`${n.name}/${n.kind}`)}
+                  >
+                    {n.name} ›
+                  </button>
                   <small>{n.ip}</small>
                 </td>
                 <td>
@@ -423,6 +447,9 @@ export function Nodes({ nodes, base }) {
                   >
                     {n.state}
                   </span>
+                  {n.isolated && (
+                    <small className={styles.note}>算力已隔离</small>
+                  )}
                 </td>
                 <td>
                   {n.models || n.kind}
@@ -460,8 +487,11 @@ export function Nodes({ nodes, base }) {
                     <small className={styles.note}>未分配，有显存占用</small>
                   )}
                 </td>
-                <td>{unit(m.temperature, ' °C')}</td>
-                <td>{unit(m.power, ' W')}</td>
+                <td className={styles.poolName}>{n.poolLabel}</td>
+                <td title={est.reason}>
+                  {est.value == null ? '—' : `${est.value} 卡`}
+                  {est.reason && <small>{est.reason}</small>}
+                </td>
                 <td>
                   <Link to={link}>单卡监控 →</Link>
                 </td>
@@ -470,6 +500,9 @@ export function Nodes({ nodes, base }) {
           })}
         </tbody>
       </table>
+      {current && (
+        <Drawer node={current} base={base} close={() => setDetail('')} />
+      )}
       {!rows.length && <p>没有匹配的节点</p>}
       <small>
         按节点和设备类型分行。剩余量按 Kubernetes 资源请求计算。
@@ -526,16 +559,47 @@ function CardTable({ cards, selected, onSelect }) {
   )
 }
 
-export function Devices({ nodes, filter, onFilter, cluster, time, device }) {
+export function Devices({
+  nodes,
+  filter,
+  onFilter,
+  cluster,
+  time,
+  device,
+  base,
+}) {
+  const [sort, order] = useState('')
+  const [analysis, show] = useState(false)
   const cards = nodes
     .filter(n => !filter || n.name === filter)
     .flatMap(n => n.cards)
+  if (sort) cards.sort((a, b) => (b[sort] ?? -1) - (a[sort] ?? -1))
   const selected = device ? cards.find(c => c.id === device) : cards[0]
   return (
     <>
       <section>
         <h2>
           单卡监控 · {cards.length}
+          <button aria-expanded={analysis} onClick={() => show(!analysis)}>
+            {analysis ? '收起分析' : '空闲与低利用率'}
+          </button>
+          <select
+            aria-label="设备排序"
+            value={sort}
+            onChange={e => order(e.target.value)}
+          >
+            <option value="">默认排序</option>
+            {Object.entries({
+              utilization: '利用率',
+              memory_used_bytes: '显存用量',
+              temperature: '温度',
+              power_watts: '功耗',
+            }).map(([k, title]) => (
+              <option key={k} value={k}>
+                {title} ↓
+              </option>
+            ))}
+          </select>
           <select
             aria-label="筛选节点"
             value={filter}
@@ -555,14 +619,33 @@ export function Devices({ nodes, filter, onFilter, cluster, time, device }) {
           />
         </div>
       </section>
+      {analysis &&
+        ['GPU', 'NPU'].map(kind => {
+          const whole = cards.filter(c => c.kind === kind && !c.partition)
+          return (
+            whole.length > 0 && (
+              <Efficiency
+                key={cluster + kind}
+                cards={whole}
+                {...{ cluster, kind, base, time }}
+              />
+            )
+          )
+        })}
       {device && !selected && (
         <section>选中的设备未上报数据，请选择其他设备。</section>
       )}
       {selected && (
         <>
-          <Assignments card={selected} cluster={cluster} time={time} />
+          <Assignments
+            key={cluster + selected.node}
+            pool={nodes.find(n => n.name === selected.node)?.poolLabel}
+            card={selected}
+            cluster={cluster}
+            time={time}
+          />
           <History
-            key={selected.id}
+            key={selected.id + (selected.uuid || '')}
             card={selected}
             cluster={cluster}
             time={time}
@@ -576,7 +659,7 @@ export function Devices({ nodes, filter, onFilter, cluster, time, device }) {
 function History({ card, cluster, time }) {
   const [hours, setHours] = useState(1)
   const [points, setPoints] = useState(null)
-  const { node, id, kind } = card
+  const { node, id, kind, uuid } = card
   useEffect(() => {
     let active = true
     const end = Math.floor(time.getTime() / 1000)
@@ -601,7 +684,9 @@ function History({ card, cluster, time }) {
           setPoints(
             response
               ? trend(
-                  readDevices(response, true).find(item => item.id === id) || {}
+                  readDevices(response, true).find(
+                    item => item.id === id && item.uuid === uuid
+                  ) || {}
                 )
               : []
           )
@@ -612,7 +697,7 @@ function History({ card, cluster, time }) {
     return () => {
       active = false
     }
-  }, [cluster, node, id, kind, time, hours])
+  }, [cluster, node, id, kind, uuid, time, hours])
   return (
     <section>
       <h2>

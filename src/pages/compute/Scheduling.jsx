@@ -1,5 +1,8 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { SaveTemplate, placements, priorityNames } from './Dispatch'
+import { diagnosticPath } from '../operations/model'
+import { status, duration, estimate } from './insights'
 import {
   available,
   call,
@@ -25,6 +28,7 @@ const blank = { name: '', title: '', enabled: true }
 const initial = {
   namespace: 'default',
   kind: 'Job',
+  queue: true,
   name: '',
   pool: '',
   option: '',
@@ -32,14 +36,31 @@ const initial = {
   count: 1,
   command: '',
 }
-const status = { Pending: '等待调度', Running: '运行中', Terminating: '释放中' }
 
 function Pools({ pools, nodes, run, api, busy }) {
   const [edit, setEdit] = useState(null)
   const [selected, setSelected] = useState('')
   const [target, setTarget] = useState('')
   const [model, setModel] = useState('')
-  const pool = pools.find(p => p.name === selected) || pools[0]
+  const panel = useRef(null)
+  const pool = pools.find(p => p.name === selected)
+  const label =
+    pool && (pool.title ? `${pool.title}（${pool.name}）` : pool.name)
+  function manage(name, focus = true) {
+    if (name !== selected) {
+      setTarget('')
+      setModel('')
+      setSelected(name)
+    }
+    if (focus && name) requestAnimationFrame(() => panel.current?.focus())
+  }
+  useEffect(() => {
+    if (selected && !pool) {
+      setSelected('')
+      setTarget('')
+      setModel('')
+    }
+  }, [selected, pool])
   const members = nodes.filter(n => pool && n.pool === pool.name)
   const candidates = nodes.filter(
     n =>
@@ -52,7 +73,7 @@ function Pools({ pools, nodes, run, api, busy }) {
   function save(e) {
     e.preventDefault()
     run(async () => {
-      const data = await call(
+      await call(
         edit.version ? 'put' : 'post',
         `${api}/pools${edit.version ? `/${edit.name}` : ''}`,
         {
@@ -67,7 +88,6 @@ function Pools({ pools, nodes, run, api, busy }) {
               : edit.workspaceText.split(/[,，\s]+/).filter(Boolean),
         }
       )
-      setSelected(data.name)
       setEdit(null)
     }, '资源池已保存')
   }
@@ -180,7 +200,7 @@ function Pools({ pools, nodes, run, api, busy }) {
                   '节点',
                   '设备型号',
                   '已分配 / 总卡数',
-                  '可用',
+                  '剩余 / 池内可调度估算',
                   '操作',
                 ].map(h => (
                   <th key={h}>{h}</th>
@@ -191,10 +211,20 @@ function Pools({ pools, nodes, run, api, busy }) {
               {pools.map(p => {
                 const group = nodes.filter(n => n.pool === p.name)
                 const rs = group.map(wholeResource).filter(Boolean)
+                const free = group.map(available)
+                const remaining = rs.reduce(
+                  (a, r) => a + Math.max(0, r.allocatable - r.allocated),
+                  0
+                )
+                const count = !p.enabled
+                  ? 0
+                  : free.includes(null)
+                  ? '—'
+                  : free.reduce((a, v) => a + v, 0)
                 return (
                   <tr key={p.name} className={pool === p ? styles.current : ''}>
                     <td>
-                      <button onClick={() => setSelected(p.name)}>
+                      <button disabled={busy} onClick={() => manage(p.name)}>
                         {p.title || p.name}
                       </button>
                       {p.title && <small>{p.name}</small>}
@@ -217,18 +247,39 @@ function Pools({ pools, nodes, run, api, busy }) {
                       {rs.reduce((a, r) => a + r.allocated, 0)} /{' '}
                       {rs.reduce((a, r) => a + r.allocatable, 0)}
                     </td>
-                    <td>{group.reduce((a, n) => a + available(n), 0)}</td>
+                    <td>
+                      {remaining} / {count}
+                      {count !== remaining && (
+                        <small>
+                          {p.enabled ? '查看节点限制 ↓' : '资源池已暂停'}
+                        </small>
+                      )}
+                    </td>
                     <td>
                       <div className={styles.actions}>
-                        <button onClick={() => setSelected(p.name)}>
+                        <button
+                          disabled={busy}
+                          aria-pressed={pool === p}
+                          onClick={() => manage(p.name)}
+                        >
                           管理节点
                         </button>
-                        <button onClick={() => setEdit(p)}>编辑</button>
+                        <button disabled={busy} onClick={() => setEdit(p)}>
+                          编辑
+                        </button>
                         <button
+                          className={styles.danger}
+                          title={
+                            group.length
+                              ? '请先移出池内所有节点'
+                              : '删除空资源池'
+                          }
                           disabled={busy || !!group.length}
                           onClick={async () =>
                             (await confirmAction(
-                              `确认删除空资源池 ${p.name}？`
+                              `确认删除空资源池 ${p.title || p.name}（标识 ${
+                                p.name
+                              }）？`
                             )) &&
                             run(
                               () => call('delete', `${api}/pools/${p.name}`),
@@ -248,12 +299,38 @@ function Pools({ pools, nodes, run, api, busy }) {
         )}
       </section>
       {pool && (
-        <section>
-          <h2>{pool.title || pool.name} · 节点管理</h2>
+        <section
+          className={styles.poolPanel}
+          tabIndex={-1}
+          ref={panel}
+          aria-label={`管理节点 · ${label}`}
+        >
+          <h2>
+            资源池节点管理
+            <button disabled={busy} onClick={() => manage('')}>
+              收起
+            </button>
+          </h2>
           <div className={styles.fields}>
             <label>
-              选择节点
+              目标资源池
               <select
+                aria-label="目标资源池"
+                value={selected}
+                disabled={busy}
+                onChange={e => manage(e.target.value, false)}
+              >
+                {pools.map(p => (
+                  <option key={p.name} value={p.name}>
+                    {p.title ? `${p.title}（${p.name}）` : p.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              待加入节点
+              <select
+                disabled={busy || !candidates.length}
                 aria-label="选择节点"
                 value={target}
                 onChange={e => {
@@ -282,25 +359,43 @@ function Pools({ pools, nodes, run, api, busy }) {
               型号标签
               <input
                 aria-label="型号标签"
+                disabled={busy || !node}
                 maxLength={63}
                 value={model}
                 placeholder="例如 GRID-T4-4Q"
                 onChange={e => setModel(e.target.value)}
               />
             </label>
-            <button
-              className={styles.primary}
-              disabled={busy || !node || !model}
-              onClick={() =>
-                run(async () => {
-                  await call('put', `${path}/nodes/${target}`, { model })
-                  setTarget('')
-                  setModel('')
-                }, '节点已加入资源池')
-              }
-            >
-              加入资源池
-            </button>
+            <div className={styles.joinRow}>
+              <span>
+                {node
+                  ? `${node.name}（${node.ip}） → ${label}`
+                  : '请选择要加入的节点'}
+              </span>
+              <button
+                className={styles.primary}
+                disabled={busy || !node || !model.trim()}
+                onClick={async () => {
+                  if (
+                    !(await confirmAction(
+                      `确认将节点 ${node.name}（${
+                        node.ip
+                      }）加入资源池 ${label}？型号标签为 ${model.trim()}。`
+                    ))
+                  )
+                    return
+                  run(async () => {
+                    await call('put', `${path}/nodes/${target}`, {
+                      model: model.trim(),
+                    })
+                    setTarget('')
+                    setModel('')
+                  }, `节点 ${target} 已加入资源池 ${label}`)
+                }}
+              >
+                加入「{pool.title || pool.name}」
+              </button>
+            </div>
           </div>
           <p>
             型号标签用于匹配整台节点，加入前请核对所有卡的型号。仅支持单一型号，移出前请先释放算力任务。
@@ -311,12 +406,16 @@ function Pools({ pools, nodes, run, api, busy }) {
               <span>{n.ip}</span>
               <span>{n.model}</span>
               <span>
-                {n.state} · 可用 {available(n)} 卡
+                {n.state} · 池内可调度估算 {available(n) ?? '—'} 卡{' '}
+                <small>{estimate(n).reason}</small>
               </span>
               <button
+                className={styles.danger}
                 disabled={busy}
                 onClick={async () =>
-                  (await confirmAction(`确认移出节点 ${n.name}？`)) &&
+                  (await confirmAction(
+                    `确认将节点 ${n.name} 移出资源池 ${label}？`
+                  )) &&
                   run(
                     () => call('delete', `${path}/nodes/${n.name}`),
                     '节点已移出'
@@ -333,11 +432,64 @@ function Pools({ pools, nodes, run, api, busy }) {
   )
 }
 
-function Inventory({ nodes, tasks, base }) {
+function Inventory({ nodes, cluster, base, time }) {
+  const [reports, setReports] = useState({})
+  const [page, setPage] = useState(0)
+  const pages = Math.max(1, Math.ceil(nodes.length / 12))
+  const current = Math.min(page, pages - 1)
+  const visible = nodes.slice(current * 12, current * 12 + 12)
+  useEffect(() => {
+    let active = true
+    const queue = nodes
+      .slice(current * 12, current * 12 + 12)
+      .filter(n =>
+        n.cards.some(c => c.kind === 'GPU' && c.uuid && !c.partition)
+      )
+    async function worker() {
+      while (active && queue.length) {
+        const { name } = queue.shift()
+        const report = await call(
+          'get',
+          `${endpoint(cluster)}/assignments/${encodeURIComponent(name)}`
+        ).catch(() => null)
+        if (active)
+          setReports(prev => ({
+            cluster,
+            time,
+            items: {
+              ...(prev.time === time && prev.cluster === cluster
+                ? prev.items
+                : {}),
+              [name]: report,
+            },
+          }))
+      }
+    }
+    Array.from({ length: Math.min(queue.length, 4) }, worker)
+    return () => {
+      active = false
+    }
+  }, [cluster, nodes, time, current])
+
   return (
     <section>
       <h2>
-        设备管理<Link to={`${base}/pools`}>管理资源池 →</Link>
+        设备管理
+        {pages > 1 && (
+          <div className={styles.actions}>
+            <button disabled={!current} onClick={() => setPage(current - 1)}>
+              上一页
+            </button>
+            {current + 1} / {pages}
+            <button
+              disabled={current + 1 === pages}
+              onClick={() => setPage(current + 1)}
+            >
+              下一页
+            </button>
+          </div>
+        )}
+        <Link to={`${base}/pools`}>管理资源池 →</Link>
       </h2>
       <table>
         <thead>
@@ -356,25 +508,26 @@ function Inventory({ nodes, tasks, base }) {
           </tr>
         </thead>
         <tbody>
-          {nodes.map(n => {
+          {visible.map(n => {
             const list = n.cards.length
               ? n.cards
               : [{ id: n.name, name: '未采集' }]
             return list.map(c => {
               const resource = wholeResource(n)
-              const exact =
-                resource?.allocatable === 1 &&
-                list.length === 1 &&
+              const report =
+                reports.cluster === cluster &&
+                reports.time === time &&
+                c.kind === 'GPU' &&
                 !c.partition &&
-                resource.kind === c.kind
-              const jobs = tasks.filter(
-                t =>
-                  t.node === n.name &&
-                  (!c.kind ||
-                    Object.keys(t.resources).some(k =>
-                      k.startsWith(c.kind === 'GPU' ? 'nvidia.' : 'huawei.')
-                    ))
-              )
+                c.uuid
+                  ? reports.items[n.name]
+                  : null
+              const owners = report?.kubelet
+                ? (report.allocations || []).filter(a => a.uuid === c.uuid)
+                : []
+              const processes = report?.nvidia
+                ? (report.processes || []).filter(a => a.uuid === c.uuid)
+                : []
               return (
                 <tr key={c.id}>
                   <td>
@@ -391,7 +544,7 @@ function Inventory({ nodes, tasks, base }) {
                     {n.name}
                     <small>{n.state}</small>
                   </td>
-                  <td>{n.pool || '未入池'}</td>
+                  <td>{n.poolLabel || n.pool || '未入池'}</td>
                   <td>{c.model || n.model || n.models || '—'}</td>
                   <td>
                     {c.memory_total_bytes > 0 && c.memory_used_bytes >= 0
@@ -402,25 +555,39 @@ function Inventory({ nodes, tasks, base }) {
                       : '—'}
                   </td>
                   <td>
-                    {exact
-                      ? resource.allocated
-                        ? '已分配'
-                        : '未分配'
-                      : resource
-                      ? `节点已分配 ${resource.allocated} / ${resource.allocatable}`
-                      : '无整卡数据'}
+                    {owners.length
+                      ? '已分配'
+                      : report?.kubelet
+                      ? '未匹配运行容器'
+                      : '单卡归属待确认'}
+                    {resource && (
+                      <small>
+                        节点已分配 {resource.allocated} / {resource.allocatable}
+                      </small>
+                    )}
                   </td>
                   <td>
-                    {!exact && jobs.length > 0 && (
-                      <small>节点级，未绑定具体卡号</small>
-                    )}
-                    {jobs.length
-                      ? jobs.map(j => (
-                          <div key={`${j.namespace}/${j.name}`}>
-                            {j.namespace} / {j.name}
-                          </div>
-                        ))
-                      : '—'}
+                    {owners.map(a => (
+                      <div key={[a.namespace, a.pod, a.container].join('/')}>
+                        <Link to={diagnosticPath(cluster, a.namespace, a.pod)}>
+                          {a.namespace} / {a.pod} / {a.container}
+                        </Link>
+                      </div>
+                    ))}
+                    {processes.map(proc => (
+                      <small key={proc.pid}>
+                        {proc.name} · PID {proc.pid} · {proc.memoryMiB ?? '—'}{' '}
+                        MiB ·{' '}
+                        {proc.owner
+                          ? [
+                              proc.owner.namespace,
+                              proc.owner.pod,
+                              proc.owner.container,
+                            ].join('/')
+                          : '进程归属待确认'}
+                      </small>
+                    ))}
+                    {!owners.length && !processes.length && '—'}
                   </td>
                 </tr>
               )
@@ -433,6 +600,7 @@ function Inventory({ nodes, tasks, base }) {
   )
 }
 function Tasks({
+  draft,
   cluster,
   nodes,
   pools,
@@ -447,6 +615,7 @@ function Tasks({
   const [form, setForm] = useState({
     ...initial,
     namespace: project || initial.namespace,
+    ...draft,
   })
   const [search, setSearch] = useState('')
   const visible = tasks.filter(t =>
@@ -456,7 +625,7 @@ function Tasks({
       .includes(search.trim().toLowerCase())
   )
   const [detail, setDetail] = useState(null)
-  const [creating, setCreating] = useState(false)
+  const [creating, setCreating] = useState(!!draft)
   const [managed, setManaged] = useState([])
   const [warning, setWarning] = useState('')
   const set = patch => setForm({ ...form, ...patch })
@@ -492,7 +661,8 @@ function Tasks({
         form.pool
       ).find(o => o.id === form.option)
     : null
-  const option = options.find(o => o.id === form.option)
+  const selection = options.find(o => o.id === form.option)
+  const option = selection && { ...selection, placement: pool?.placement }
   const limit =
     option && allowed.some(p => p.name === form.pool)
       ? Math.min(
@@ -563,7 +733,23 @@ function Tasks({
         throw new Error('超过资源池单 Pod 卡数上限')
       if (form.kind === 'Deployment' && form.expose && !form.port)
         throw new Error('创建服务需要填写容器端口')
+      if ((target.placement || 'balanced') !== (option.placement || 'balanced'))
+        throw new Error('资源池策略已变更，请刷新后重新确认')
       const body = workload(form, option)
+      if (globals.user?.username) {
+        body.spec.template.metadata.annotations = {
+          'kubesphere.io/creator': globals.user.username,
+        }
+      }
+      if (body.spec.template.spec.priorityClassName) {
+        const supported = await call('get', `${endpoint(cluster)}/priorities`)
+        if (
+          !supported.items?.includes(body.spec.template.spec.priorityClassName)
+        )
+          throw new Error(
+            '当前集群未安装对应的非抢占优先级，请升级 ps-installer 或选择普通优先级'
+          )
+      }
       const created = await call(
         'post',
         endpoint(cluster, form.kind, form.namespace),
@@ -689,7 +875,7 @@ function Tasks({
                   <option value="">请选择</option>
                   {options.map(o => (
                     <option key={o.id} value={o.id}>
-                      {o.kind} · {o.model} · 可用 {o.free} 卡
+                      {o.kind} · {o.model} · 池内可调度估算 {o.free ?? '—'} 卡
                     </option>
                   ))}
                 </select>
@@ -726,6 +912,23 @@ function Tasks({
                   onChange={e => set({ command: e.target.value })}
                 />
               </label>
+              <label>
+                任务优先级
+                <select
+                  value={form.priority || 'normal'}
+                  onChange={e => set({ priority: e.target.value })}
+                >
+                  {Object.entries(priorityNames).map(([v, title]) => (
+                    <option key={v} value={v}>
+                      {title}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <small>
+                放置策略 · {placements[pool?.placement || 'balanced']}
+                。高、低优先级需先安装 PanShu PriorityClass，不抢占运行中任务。
+              </small>
               <Options {...{ form, set, option, nodes }} />
             </div>
             <div className={styles.actions}>
@@ -738,6 +941,8 @@ function Tasks({
               <button type="button" onClick={() => setCreating(false)}>
                 取消
               </button>
+              <Link to={`${base}/templates`}>使用已有模板 →</Link>
+              <SaveTemplate {...{ cluster, form, run, busy }} />
               {option ? (
                 `单节点当前最多 ${option.max} 卡 · 此次上限 ${limit} 卡 · ${
                   form.queue ? '资源不足时由 Kubernetes 等待调度' : '单副本'
@@ -761,11 +966,18 @@ function Tasks({
         <table>
           <thead>
             <tr>
-              {['项目', 'Pod', '资源池', '节点', '资源与卡数', '状态'].map(
-                t => (
-                  <th key={t}>{t}</th>
-                )
-              )}
+              {[
+                '项目',
+                'Pod',
+                '资源池',
+                '节点',
+                '资源与卡数',
+                '状态与诊断',
+                '阶段时长',
+                '操作',
+              ].map(t => (
+                <th key={t}>{t}</th>
+              ))}
             </tr>
           </thead>
           <tbody>
@@ -788,9 +1000,58 @@ function Tasks({
                   ))}
                 </td>
                 <td>
-                  {status[t.status] || t.status}
-                  <small>{t.diagnosis}</small>
-                  <small>{t.message}</small>
+                  <b
+                    className={
+                      t.status === 'Running' ? styles.ready : styles.note
+                    }
+                    title={t.status}
+                  >
+                    {t.timing?.timeout
+                      ? `启动超时 · ${status[t.status] || t.status}`
+                      : status[t.status] || t.status}
+                  </b>
+                  {t.timing?.timeout && (
+                    <small>绑定节点后已等待至少 15 分钟</small>
+                  )}
+                  <small title={t.message}>{t.diagnosis || t.message}</small>
+                </td>
+                <td>
+                  {t.timing ? (
+                    <>
+                      <small>排队 {duration(t.timing.queue)}</small>
+                      {t.pending && !t.queued && (
+                        <strong className={t.timing.timeout ? styles.note : ''}>
+                          启动 {duration(t.timing.startup)}
+                        </strong>
+                      )}
+                      {t.timing.runtime != null && (
+                        <small>运行 {duration(t.timing.runtime)}</small>
+                      )}
+                    </>
+                  ) : t.pending || t.waitingSeconds > 0 ? (
+                    duration(t.waitingSeconds)
+                  ) : (
+                    '—'
+                  )}
+                </td>
+                <td>
+                  {t.timing?.timeout && (
+                    <div className={styles.actions}>
+                      <button onClick={() => setDetail({ ...t, tab: '事件' })}>
+                        查看事件
+                      </button>
+                      {t.timing.initContainer && (
+                        <button
+                          onClick={() => setDetail({ ...t, tab: '日志' })}
+                        >
+                          初始化日志
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  <Link to={diagnosticPath(cluster, t.namespace, t.name)}>
+                    Pod 诊断 →
+                  </Link>
                 </td>
               </tr>
             ))}
@@ -800,7 +1061,8 @@ function Tasks({
       </section>
       {detail && (
         <TaskDetail
-          key={detail.uid}
+          key={detail.uid + detail.tab}
+          initialTab={detail.tab}
           task={tasks.find(t => t.uid === detail.uid) || detail}
           {...{ cluster, base, time, nodes }}
           close={() => setDetail(null)}
@@ -837,6 +1099,7 @@ function Tasks({
             <WorkloadHistory item={m} {...{ cluster, time }} open={setDetail} />
             <Controls item={m} {...{ cluster, busy, run }} />
             <button
+              className={styles.danger}
               disabled={busy || m.deleting}
               onClick={async () =>
                 (await confirmAction(
@@ -864,6 +1127,7 @@ function Tasks({
 }
 
 export default function Scheduling({
+  draft,
   section,
   cluster,
   nodes,
@@ -882,7 +1146,7 @@ export default function Scheduling({
     let active = true
     Promise.all([
       call('get', `${api}/pools`),
-      section === 'pools'
+      section !== 'tasks'
         ? Promise.resolve({ items: [] })
         : call('get', `${api}/tasks`).catch(err => {
             if (section === 'tasks' && err?.status === 403)
@@ -949,6 +1213,7 @@ export default function Scheduling({
         <View
           {...{
             ...data,
+            draft,
             cluster,
             nodes,
             api,

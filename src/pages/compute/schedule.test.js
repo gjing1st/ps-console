@@ -1,3 +1,5 @@
+import { templateFields } from './Dispatch'
+import { signals } from './Health'
 import { choices, wholeResource, workload, modelKey, poolKey } from './schedule'
 
 const node = {
@@ -6,7 +8,13 @@ const node = {
   state: '就绪',
   cards: [],
   resources: [
-    { resource: 'nvidia.com/gpu', kind: 'GPU', allocatable: 2, allocated: 1 },
+    {
+      resource: 'nvidia.com/gpu',
+      kind: 'GPU',
+      allocatable: 2,
+      allocated: 1,
+      capacityInfo: { eligible: 1 },
+    },
   ],
 }
 const form = {
@@ -80,4 +88,74 @@ test('waits only for requests possible on one node and generates training settin
   expect(() => workload({ ...base, count: 3 }, option)).toThrow()
   expect(() => workload({ ...base, mount: 'data' }, option)).toThrow()
   expect(() => workload({ ...base, env: 'broken' }, option)).toThrow()
+})
+
+test('non-preempting priority and pool placement apply to both workload kinds', () => {
+  expect(choices([{ ...node, isolated: true }], 'a')).toEqual([])
+  for (const [placement, key] of [
+    ['pack', 'podAffinity'],
+    ['spread', 'podAntiAffinity'],
+  ]) {
+    for (const kind of ['Job', 'Deployment']) {
+      const [o] = choices([node], 'a')
+      const spec = workload(
+        { ...form, kind, queue: true, count: 2, priority: 'high' },
+        { ...o, placement }
+      ).spec.template.spec
+      expect(spec.priorityClassName).toBe('panshu-compute-high')
+      expect(
+        spec.affinity[key].preferredDuringSchedulingIgnoredDuringExecution[0]
+          .podAffinityTerm.labelSelector.matchLabels[poolKey]
+      ).toBe('a')
+      expect(
+        spec.affinity.nodeAffinity
+          .requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0]
+          .matchExpressions[0].key
+      ).toBe('compute.panshu.io/isolated')
+    }
+  }
+})
+
+test('templates omit credentials and device checks keep missing data separate', () => {
+  const t = templateFields({
+    ...form,
+    env: 'KEY=value',
+    secret: 'pull',
+    claim: 'data',
+    priority: 'high',
+  })
+  expect(t).toMatchObject({ image: form.image, priority: 'high' })
+  for (const k of ['env', 'secret', 'claim', 'namespace', 'name'])
+    expect(t[k]).toBeUndefined()
+  const rows = signals([
+    {
+      ...node,
+      ready: true,
+      cards: [
+        { kind: 'GPU', temperature: 85, xid: 31, ecc: 1 },
+        { kind: 'GPU' },
+      ],
+    },
+  ])
+  expect(rows[0].issues).toHaveLength(3)
+  expect(rows[1].issues).toEqual(['缺少温度数据'])
+})
+
+test('pool availability follows capacity even if all telemetry is idle', () => {
+  const blocked = {
+    ...node,
+    resources: [
+      {
+        ...node.resources[0],
+        capacityInfo: { eligible: 0, reasons: ['污点'] },
+      },
+    ],
+  }
+  expect(choices([blocked], 'a')[0].free).toBe(0)
+  const missing = {
+    ...node,
+    resources: [{ ...node.resources[0], capacityInfo: null }],
+  }
+  expect(choices([missing], 'a')[0].free).toBeNull()
+  expect(choices([missing], 'a')[0].max).toBe(0)
 })

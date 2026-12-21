@@ -150,7 +150,10 @@ export function Inspection({ cluster, time, nodes }) {
                 <td>{n.runtime}</td>
                 <td>{n.kubelet}</td>
                 <td>
-                  <button onClick={() => setFocus(n.name)}>
+                  <button
+                    className={styles.tableAction}
+                    onClick={() => setFocus(n.name)}
+                  >
                     {all.filter(i => i.target === n.name).length} 项 →
                   </button>
                 </td>
@@ -223,11 +226,11 @@ export function Quotas({ cluster, time, nodes, refresh }) {
       </h2>
       {data && (
         <div
-          className={data.webhookRegistered ? styles.notice : styles.warning}
+          className={
+            data.admissionState === 'ready' ? styles.notice : styles.warning
+          }
         >
-          {data.webhookRegistered
-            ? '资源池准入 Webhook 已注册'
-            : '资源池准入未注册或无法确认，页面外提交可能绕过池限制。'}{' '}
+          {data.admissionDetail || '无法确认资源池准入状态，请检查后端版本。'}{' '}
           项目配额由 Kubernetes ResourceQuota 执行，跨资源池合计。
         </div>
       )}
@@ -311,6 +314,7 @@ export function Quotas({ cluster, time, nodes, refresh }) {
                       <div className={styles.actions}>
                         <button onClick={() => setEdit(q)}>编辑</button>
                         <button
+                          className={styles.danger}
                           disabled={busy}
                           onClick={async () =>
                             (await confirmAction(
