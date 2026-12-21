@@ -6,8 +6,20 @@ import { TextDecoder, TextEncoder } from 'util'
 import AI from './AI'
 import { summarize, exportSheet } from './Accounting'
 import { stream } from './Chat'
+import { call } from './schedule'
 
 jest.mock('utils/events', () => ({ eventKeys: {} }))
+
+test('preserves the usage API message for plain text failures', async () => {
+  const error = {
+    status: 503,
+    message: '计量查询失败，请检查 Prometheus 和记录规则',
+  }
+  global.request = {
+    get: (url, params, options, reject) => reject({ status: 503 }, error),
+  }
+  await expect(call('get', '/usage')).rejects.toEqual(error)
+})
 
 test('aggregates utilization by observed card time, excluding missing telemetry', () => {
   const rows = summarize(

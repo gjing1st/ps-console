@@ -222,7 +222,9 @@ export function endpoint(cluster, kind, namespace) {
 }
 
 export function call(method, url, body) {
-  return request[method](url, body || {}, {}, err => Promise.reject(err))
+  return request[method](url, body || {}, {}, (err, detail) =>
+    Promise.reject(detail?.message && !err?.message ? detail : err)
+  )
 }
 
 export function core(cluster, namespace) {

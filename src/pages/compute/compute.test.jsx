@@ -116,6 +116,17 @@ test('opens compute overview, nodes and selected card history through the actual
             enabled: true,
           })),
         }
+      if (url.includes('/events?fieldSelector=involvedObject.uid%3Dwaiting'))
+        return {
+          items: [
+            {
+              type: 'Warning',
+              reason: 'FailedMount',
+              involvedObject: { uid: 'waiting' },
+              message: '/models is not a directory',
+            },
+          ],
+        }
       if (url.endsWith('/tasks'))
         return {
           items: [
@@ -301,7 +312,10 @@ test('opens compute overview, nodes and selected card history through the actual
     expect(root.textContent).toContain('启动超时')
     expect(root.textContent).toContain('初始化日志')
     expect(root.textContent).toContain('1 分 10 秒')
-    expect(root.textContent).toContain('查看初始化容器日志')
+    expect(
+      Array.from(root.querySelectorAll('td small')).map(el => el.textContent)
+    ).toContain('启动 15 分 0 秒')
+    expect(root.textContent).toContain('卷挂载失败，挂载路径不是目录')
     expect(root.querySelector('a[href*="pods?pod=ai%2Fstartup"]')).toBeTruthy()
     await click('run1')
     await click('日志')

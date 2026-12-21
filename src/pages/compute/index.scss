@@ -107,6 +107,46 @@
     td .actions {
       gap: 6px;
     }
+    .taskTable {
+      th,
+      td {
+        padding: 10px 8px;
+        white-space: nowrap;
+      }
+      td:nth-child(1),
+      td:nth-child(3),
+      td:nth-child(4),
+      td:nth-child(2) > button {
+        max-width: 125px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      td:nth-child(2) > button {
+        display: block;
+        max-width: 220px;
+        white-space: nowrap;
+        text-align: left;
+      }
+      td:nth-child(6) {
+        min-width: 175px;
+        max-width: 240px;
+        white-space: normal;
+      }
+      td:nth-child(6) small {
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        overflow: hidden;
+      }
+      td .actions {
+        min-width: 152px;
+        button,
+        a {
+          padding: 4px 6px;
+          font-size: 12px;
+        }
+      }
+    }
     .current td:first-child {
       box-shadow: inset 3px 0 #00a971;
     }

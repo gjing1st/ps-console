@@ -106,7 +106,10 @@ export function Usage({ section, api, time }) {
               <select
                 aria-label="统计维度"
                 value={group}
-                onChange={e => change(e.target.value)}
+                onChange={e => {
+                  change(e.target.value)
+                  search('')
+                }}
               >
                 {Object.entries(fields).map(([k, v]) => (
                   <option key={k} value={k}>
@@ -160,7 +163,14 @@ export function Usage({ section, api, time }) {
           </tbody>
         </table>
         {!rows.length && (
-          <p>{error || (!data ? '正在读取用量…' : '暂无匹配的计量样本')}</p>
+          <p>
+            {error ||
+              (!data
+                ? '正在读取用量…'
+                : filter.trim()
+                ? '暂无匹配的计量样本'
+                : '该时段暂无计量样本，请检查整卡申请量与 Prometheus 计量规则')}
+          </p>
         )}
         <small>
           每分钟累计已绑定 Pod 的整卡申请量。利用率按可关联 Pod 的 GPU

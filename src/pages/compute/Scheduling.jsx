@@ -3,10 +3,12 @@ import { Link } from 'react-router-dom'
 import { SaveTemplate, placements, priorityNames } from './Dispatch'
 import { diagnosticPath } from '../operations/model'
 import { status, duration, estimate } from './insights'
+import { useData } from './aiData'
 import {
   available,
   call,
   choices,
+  core,
   dns,
   endpoint,
   managedKey,
@@ -599,6 +601,35 @@ function Inventory({ nodes, cluster, base, time }) {
     </section>
   )
 }
+function StartupWarning({ cluster, task, time }) {
+  const { data } = useData(
+    `${core(
+      cluster,
+      task.namespace
+    )}/events?fieldSelector=involvedObject.uid%3D${task.uid}`,
+    Math.floor(time / 60000)
+  )
+  const timestamp = e =>
+    Date.parse(
+      e.series?.lastObservedTime ||
+        e.lastTimestamp ||
+        e.eventTime ||
+        e.metadata?.creationTimestamp
+    )
+  const latest = data?.items
+    ?.filter(e => e.type === 'Warning' && e.involvedObject?.uid === task.uid)
+    .sort((a, b) => timestamp(b) - timestamp(a))[0]
+  if (!latest)
+    return <small title={task.message}>{task.diagnosis || task.message}</small>
+  const reason = latest.reason === 'FailedMount' ? '卷挂载失败' : latest.reason
+  return (
+    <small title={latest.message}>
+      最近告警 · {reason}
+      {latest.message?.includes('is not a directory') && '，挂载路径不是目录'}
+    </small>
+  )
+}
+
 function Tasks({
   draft,
   cluster,
@@ -618,8 +649,11 @@ function Tasks({
     ...draft,
   })
   const [search, setSearch] = useState('')
+  const poolName = t => t.pool || nodes.find(n => n.name === t.node)?.pool
+  const taskStatus = t =>
+    (t.timing?.timeout ? '启动超时 · ' : '') + (status[t.status] || t.status)
   const visible = tasks.filter(t =>
-    [t.name, t.node, t.namespace, t.pool, status[t.status], t.status]
+    [t.name, t.node, t.namespace, poolName(t), taskStatus(t), t.status]
       .join(' ')
       .toLowerCase()
       .includes(search.trim().toLowerCase())
@@ -963,7 +997,7 @@ function Tasks({
             onChange={e => setSearch(e.target.value)}
           />
         </h2>
-        <table>
+        <table className={styles.taskTable}>
           <thead>
             <tr>
               {[
@@ -982,16 +1016,16 @@ function Tasks({
           </thead>
           <tbody>
             {visible.map(t => (
-              <tr key={`${t.namespace}/${t.name}`}>
-                <td>{t.namespace}</td>
+              <tr key={t.uid}>
+                <td title={t.namespace}>{t.namespace}</td>
                 <td>
-                  <button onClick={() => setDetail(t)}>{t.name}</button>
+                  <button title={t.name} onClick={() => setDetail(t)}>
+                    {t.name}
+                  </button>
                   <small>{new Date(t.created).toLocaleString()}</small>
                 </td>
-                <td>
-                  {t.pool || nodes.find(n => n.name === t.node)?.pool || '—'}
-                </td>
-                <td>{t.node || '待调度'}</td>
+                <td title={poolName(t)}>{poolName(t) || '—'}</td>
+                <td title={t.node}>{t.node || '待调度'}</td>
                 <td>
                   {Object.entries(t.resources).map(([k, v]) => (
                     <div key={k}>
@@ -1006,23 +1040,24 @@ function Tasks({
                     }
                     title={t.status}
                   >
-                    {t.timing?.timeout
-                      ? `启动超时 · ${status[t.status] || t.status}`
-                      : status[t.status] || t.status}
+                    {taskStatus(t)}
                   </b>
-                  {t.timing?.timeout && (
-                    <small>绑定节点后已等待至少 15 分钟</small>
+                  {t.timing?.timeout ? (
+                    <StartupWarning cluster={cluster} task={t} time={time} />
+                  ) : (
+                    <small title={t.message}>{t.diagnosis || t.message}</small>
                   )}
-                  <small title={t.message}>{t.diagnosis || t.message}</small>
                 </td>
                 <td>
                   {t.timing ? (
                     <>
                       <small>排队 {duration(t.timing.queue)}</small>
                       {t.pending && !t.queued && (
-                        <strong className={t.timing.timeout ? styles.note : ''}>
-                          启动 {duration(t.timing.startup)}
-                        </strong>
+                        <small>
+                          <span className={t.timing.timeout ? styles.note : ''}>
+                            启动 {duration(t.timing.startup)}
+                          </span>
+                        </small>
                       )}
                       {t.timing.runtime != null && (
                         <small>运行 {duration(t.timing.runtime)}</small>
@@ -1035,23 +1070,27 @@ function Tasks({
                   )}
                 </td>
                 <td>
-                  {t.timing?.timeout && (
-                    <div className={styles.actions}>
-                      <button onClick={() => setDetail({ ...t, tab: '事件' })}>
-                        查看事件
-                      </button>
-                      {t.timing.initContainer && (
+                  <div className={styles.actions}>
+                    {t.timing?.timeout && (
+                      <>
                         <button
-                          onClick={() => setDetail({ ...t, tab: '日志' })}
+                          onClick={() => setDetail({ ...t, tab: '事件' })}
                         >
-                          初始化日志
+                          查看事件
                         </button>
-                      )}
-                    </div>
-                  )}
-                  <Link to={diagnosticPath(cluster, t.namespace, t.name)}>
-                    Pod 诊断 →
-                  </Link>
+                        {t.timing.initContainer && (
+                          <button
+                            onClick={() => setDetail({ ...t, tab: '日志' })}
+                          >
+                            初始化日志
+                          </button>
+                        )}
+                      </>
+                    )}
+                    <Link to={diagnosticPath(cluster, t.namespace, t.name)}>
+                      Pod 诊断 →
+                    </Link>
+                  </div>
                 </td>
               </tr>
             ))}
