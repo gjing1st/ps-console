@@ -11,6 +11,7 @@ import {
 import { Link } from 'react-router-dom'
 import Chat from './Chat'
 import Studio from './Studio'
+import DeviceSelect from './DeviceSelect'
 import { fail, useData } from './aiData'
 import { call, core, choices } from './schedule'
 import confirmAction from './confirmAction'
@@ -257,7 +258,7 @@ function Catalog({
                 spec: {
                   ...spec,
                   [k]: e.target.value,
-                  ...(k === 'pool' ? { gpu: '' } : {}),
+                  ...(k === 'pool' ? { gpu: '', resource: undefined } : {}),
                 },
               })
             }
@@ -297,7 +298,7 @@ function Catalog({
     )
   }
   const options = choices(nodes, spec.pool).filter(
-    o => o.resource === 'nvidia.com/gpu'
+    o => o.resource === (spec.resource || 'nvidia.com/gpu')
   )
   return (
     <section>
@@ -374,17 +375,19 @@ function Catalog({
                   .filter(o => o.enabled)
                   .map(o => ({ id: o.name, label: o.title || o.name }))
               )}
-              {field(
-                'gpu',
-                '设备型号',
-                options.map(o => ({
-                  id: o.model,
-                  label: `${o.model} · 单节点余量 ${o.max} 卡`,
-                }))
-              )}
-              {field('cards', '每副本 GPU / 张量并行度', null, 'number', 1, 16)}
+              <DeviceSelect
+                nodes={nodes}
+                spec={spec}
+                onChange={device =>
+                  set({ ...edit, spec: { ...spec, ...device } })
+                }
+              />
+              {field('cards', '每副本卡数 / 张量并行度', null, 'number', 1, 16)}
               <div className={styles.wide}>
-                <b>共申请 {spec.cards * spec.replicas} 张 GPU</b>
+                <b>共申请 {spec.cards * spec.replicas} 张加速卡</b>
+                {spec.resource === 'huawei.com/npu' && (
+                  <small>请确认推理镜像支持 950DT 和 vLLM Ascend。</small>
+                )}
                 {spec.gpu &&
                   options
                     .filter(x => x.model === spec.gpu)

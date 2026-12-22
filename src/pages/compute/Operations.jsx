@@ -174,13 +174,13 @@ export function Quotas({ cluster, time, nodes, refresh }) {
   const [busy, setBusy] = useState(false)
   const keys = [
     ...new Set([
-      'nvidia.com/gpu',
       ...nodes.flatMap(n =>
         n.resources.filter(r => !r.partitioned).map(r => r.resource)
       ),
       ...Object.keys(edit?.hard || {}),
     ]),
   ]
+  if (!keys.length) keys.push('nvidia.com/gpu')
   async function save(q, remove) {
     setMessage('')
     if (!dns.test(q.project) || q.project.length > 63) {

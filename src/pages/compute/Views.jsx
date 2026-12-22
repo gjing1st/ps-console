@@ -456,6 +456,9 @@ export function Nodes({ nodes, base }) {
                   {n.kind === 'GPU' && n.driver && (
                     <small>驱动 {n.driver}</small>
                   )}
+                  {n.kind === 'NPU' && n.npuDriver && (
+                    <small>驱动 {n.npuDriver}</small>
+                  )}
                 </td>
                 <td>
                   <Allocation resources={n.resources} />

@@ -60,7 +60,14 @@ export function computeNodes(items, devices) {
   return items
     .map(({ metadata, status, spec }) => {
       const name = metadata.name
-      const cards = byNode.get(name) || []
+      const chip = metadata.labels?.['node.kubernetes.io/npu.chip.name']
+      const cards = (byNode.get(name) || []).map(card =>
+        chip &&
+        card.kind === 'NPU' &&
+        (!card.model || card.model.startsWith(`${chip}-`))
+          ? { ...card, model: chip }
+          : card
+      )
       const resources = getAccelerators(metadata)
       const gpuModels = cards
         .filter(card => card.kind === 'GPU' && card.model)
@@ -89,6 +96,7 @@ export function computeNodes(items, devices) {
           .filter(Boolean)
           .join('.'),
         driver: driver[0] ? driver.filter(Boolean).join('.') : null,
+        npuDriver: metadata.labels?.['huawei.com/driver.version'],
         hostname: metadata.labels?.['kubernetes.io/hostname'],
         pool: metadata.labels?.['compute.panshu.io/pool'],
         model: metadata.labels?.['compute.panshu.io/model'],

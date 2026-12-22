@@ -3,8 +3,43 @@ import { render, unmountComponentAtNode } from 'react-dom'
 import { act, Simulate } from 'react-dom/test-utils'
 import { MemoryRouter } from 'react-router-dom'
 import AI from './AI'
+import DeviceSelect from './DeviceSelect'
 
 jest.mock('utils/events', () => ({ eventKeys: {} }))
+
+test('selects the 950DT resource for both model and unrestricted requests', () => {
+  const root = document.createElement('div')
+  const onChange = jest.fn()
+  const nodes = [
+    {
+      pool: 'ai',
+      model: 'Ascend950DT',
+      cards: [],
+      resources: [{ kind: 'NPU', resource: 'huawei.com/npu', allocatable: 8 }],
+    },
+  ]
+  act(() => {
+    render(
+      <DeviceSelect
+        nodes={nodes}
+        spec={{ pool: 'ai' }}
+        onChange={onChange}
+        allowAny
+      />,
+      root
+    )
+  })
+  const select = root.querySelector('select')
+  expect(select.value).toBe('')
+  for (const option of Array.from(select.options).slice(1)) {
+    act(() => Simulate.change(select, { target: { value: option.value } }))
+  }
+  expect(onChange.mock.calls).toEqual([
+    [{ resource: 'huawei.com/npu', gpu: '' }],
+    [{ resource: 'huawei.com/npu', gpu: 'Ascend950DT' }],
+  ])
+  unmountComponentAtNode(root)
+})
 
 test('creates an instance without vLLM, then stops it without removing the volume', async () => {
   globals.app = { isMultiCluster: false }

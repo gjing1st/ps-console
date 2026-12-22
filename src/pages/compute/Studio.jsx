@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { call, core, choices } from './schedule'
+import { call, core } from './schedule'
+import DeviceSelect from './DeviceSelect'
 import { useData, fail } from './aiData'
 import confirmAction from './confirmAction'
 import styles from './index.scss'
@@ -180,6 +181,7 @@ export default function Studio({
         memory,
         cards,
         pool: cards ? pool : null,
+        resource: cards ? draft.resource || 'nvidia.com/gpu' : null,
         gpu: cards && gpu ? gpu : null,
         replicas: 1,
         stopAt: deadline(hours) || null,
@@ -201,7 +203,9 @@ export default function Studio({
         memory,
         cards,
         replicas: 1,
-        ...(cards ? { pool, gpu: gpu || undefined } : {}),
+        ...(cards
+          ? { pool, gpu: gpu || undefined, resource: draft.resource }
+          : {}),
         stopAt: deadline(hours),
       },
     })
@@ -214,7 +218,7 @@ export default function Studio({
         set({
           ...draft,
           [k]: max ? Number(e.target.value) : e.target.value,
-          ...(k === 'pool' ? { gpu: '' } : {}),
+          ...(k === 'pool' ? { gpu: '', resource: undefined } : {}),
         }),
     }
     return (
@@ -321,7 +325,7 @@ export default function Studio({
               {field('cpu', 'CPU 核数', null, 256)}
               {field('memory', '内存（GiB）', null, 4096)}
               {field('hours', '自动关机（小时，0 为不限）', null, 720)}
-              {field('cards', 'NVIDIA GPU 整卡（0 为 CPU）', null, 16)}
+              {field('cards', '整卡数量（0 为 CPU）', null, 16)}
               {draft.cards > 0 && (
                 <>
                   {field(
@@ -331,27 +335,17 @@ export default function Studio({
                       .filter(o => o.enabled)
                       .map(o => [o.name, o.title || o.name])
                   )}
-                  <label>
-                    设备型号
-                    <select
-                      value={draft.gpu || ''}
-                      onChange={e => set({ ...draft, gpu: e.target.value })}
-                    >
-                      <option value="">不限型号</option>
-                      {choices(nodes, draft.pool)
-                        .filter(o => o.resource === 'nvidia.com/gpu')
-                        .map(o => (
-                          <option key={o.model} value={o.model}>
-                            {o.model} · 单节点余量 {o.max}
-                          </option>
-                        ))}
-                    </select>
-                  </label>
+                  <DeviceSelect
+                    nodes={nodes}
+                    spec={draft}
+                    allowAny
+                    onChange={device => set({ ...draft, ...device })}
+                  />
                 </>
               )}
               <small className={styles.wide}>
-                镜像 {images[draft.tool]} · GPU 开发需使用带 CUDA
-                和对应框架的镜像。
+                镜像 {images[draft.tool]} · GPU 开发需要 CUDA，昇腾 NPU
+                开发需要匹配的 CANN 镜像。
               </small>
             </>
           )}
@@ -412,7 +406,10 @@ export default function Studio({
                       {d.cpu} 核 · {d.memory} GiB
                       <small>
                         {d.cards
-                          ? `${d.pool} · ${d.gpu || 'GPU'} × ${d.cards}`
+                          ? `${d.pool} · ${d.gpu ||
+                              (d.resource === 'huawei.com/npu'
+                                ? 'NPU'
+                                : 'GPU')} × ${d.cards}`
                           : 'CPU'}
                       </small>
                     </td>

@@ -173,7 +173,7 @@ export function Usage({ section, api, time }) {
           </p>
         )}
         <small>
-          每分钟累计已绑定 Pod 的整卡申请量。利用率按可关联 Pod 的 GPU
+          每分钟累计已绑定 Pod 的整卡申请量。利用率按可关联 Pod 的 GPU / NPU
           样本统计，低于 10%
           计入低利用率卡时。缺失样本不补零，用户取自创建者注解，数据仅供分析。
         </small>

@@ -340,6 +340,41 @@ test('opens compute overview, nodes and selected card history through the actual
   }
 })
 
+test('uses the 950DT chip label with or without exporter samples', () => {
+  const item = {
+    metadata: {
+      name: 'n',
+      labels: {
+        'node.kubernetes.io/npu.chip.name': 'Ascend950DT',
+        'huawei.com/driver.version': '25.6.rc3.1',
+      },
+      annotations: {
+        'node.kubesphere.io/accelerators': JSON.stringify([
+          {
+            kind: 'NPU',
+            resource: 'huawei.com/npu',
+            allocated: 8,
+            allocatable: 8,
+          },
+        ]),
+      },
+    },
+    status: {},
+  }
+  const card = { node: 'n', kind: 'NPU', model: 'Ascend950DT-Ascend-V120' }
+  for (const cards of [[], [card]]) {
+    const nodes = computeNodes([item], cards)
+    expect(nodes[0].models).toBe('Ascend950DT')
+    expect(nodes[0].npuDriver).toBe('25.6.rc3.1')
+    expect(distribution(byKind(nodes, 'NPU'))[0]).toMatchObject({
+      model: 'Ascend950DT',
+      capacity: 8,
+      allocated: 8,
+      remaining: 0,
+    })
+  }
+})
+
 test('separates accelerator types, mixed models and MIG without duplicating memory', () => {
   const resources = [
     { kind: 'GPU', resource: 'nvidia.com/gpu', allocated: 0, allocatable: 2 },

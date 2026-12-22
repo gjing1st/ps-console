@@ -28,7 +28,10 @@ export const acceleratorMetrics = Object.values(memoryMetrics).reduce(
 
 export const gpuModelMetric = 'node_gpu_model_info'
 
-export const getAcceleratorLabels = ({ name: nodeName, labels = {} }, metrics = {}) => {
+export const getAcceleratorLabels = (
+  { name: nodeName, labels = {} },
+  metrics = {}
+) => {
   const models = new Map()
   const samples = metrics[gpuModelMetric]?.data?.result || []
   samples.forEach(({ metric }) => {
@@ -38,7 +41,13 @@ export const getAcceleratorLabels = ({ name: nodeName, labels = {} }, metrics = 
   })
   const hasDetectedGPU = models.size > 0
   Object.entries(labels || {}).forEach(([key, value]) => {
-    const name = key.split('/').pop().replace(/^gpu_type$/i, 'gpu')
+    const name =
+      key === 'node.kubernetes.io/npu.chip.name'
+        ? 'npu'
+        : key
+            .split('/')
+            .pop()
+            .replace(/^gpu_type$/i, 'gpu')
     const match = /^(gpu|npu)(?:[.-](?:product|model))?$/i.exec(name)
     if (
       !match ||

@@ -43,6 +43,23 @@ test('only counts free cards on schedulable nodes and enforces single-node capac
     })
   ).toBeNull()
 })
+test('requests 950DT cards using the device plugin resource name', () => {
+  const npu = {
+    ...node,
+    model: 'Ascend950DT',
+    resources: [
+      { ...node.resources[0], kind: 'NPU', resource: 'huawei.com/npu' },
+    ],
+  }
+  const [option] = choices([npu], 'a')
+  const spec = workload(form, option).spec.template.spec
+  expect(spec.nodeSelector[modelKey]).toBe('Ascend950DT')
+  expect(spec.containers[0].resources).toEqual({
+    limits: { 'huawei.com/npu': '1' },
+    requests: { 'huawei.com/npu': '1' },
+  })
+})
+
 test('whole cards are requested and limited, with pool and model constraints', () => {
   const [o] = choices([node], 'a')
   for (const kind of ['Deployment', 'Job']) {
