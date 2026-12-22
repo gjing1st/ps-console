@@ -26,6 +26,10 @@ export function readDevices(response, history = false) {
             labels.GPU_I_ID ? ` · MIG ${labels.GPU_I_ID}` : ''
           }`,
           uuid: labels.UUID,
+          deviceID:
+            kind === 'NPU' && /^(0|[1-9]\d*)$/.test(index)
+              ? `npu-${index}`
+              : undefined,
           partition: Boolean(labels.GPU_I_ID),
         })
       }
@@ -49,6 +53,16 @@ export function readDevices(response, history = false) {
   return [...devices.values()]
     .filter(d => !d.conflict)
     .sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }))
+}
+
+// IDs are local to the node whose assignments were requested.
+export function assignmentID(card) {
+  if (card.partition) return undefined
+  return card.kind === 'NPU' ? card.deviceID : card.uuid
+}
+
+export function processAvailable(report, card) {
+  return card.kind === 'NPU' ? report?.ascend?.[card.deviceID] : report?.nvidia
 }
 
 export function computeNodes(items, devices) {

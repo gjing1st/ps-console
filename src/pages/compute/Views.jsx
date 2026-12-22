@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   LineChart,
@@ -13,7 +13,15 @@ import NodeMonitoring from 'stores/monitoring/node'
 import { Drawer, Efficiency } from './InsightPanels'
 import { estimate } from './insights'
 import { formatGiB } from '../clusters/containers/Nodes/accelerators'
-import { byKind, distribution, historyPoints, metrics } from './dashboard'
+import { call, endpoint } from './schedule'
+import {
+  activity,
+  allocatedZeros,
+  byKind,
+  distribution,
+  historyPoints,
+  metrics,
+} from './dashboard'
 import { totals, readDevices, trend } from './data'
 import Assignments from './Assignments'
 import styles from './index.scss'
@@ -57,18 +65,22 @@ const charts = [
   ['temperature', '最高温度', ' °C', '#c87515'],
   ['power', '总功耗', ' W', '#7959bc'],
 ]
-function Trends({ cluster, time, kind, base }) {
-  const [metric, setMetric] = useState('utilization')
-  const [key, name, suffix, color] = charts.find(([k]) => k === metric)
-  const [hours, setHours] = useState(1)
+const steps = { 1: 30, 6: 60, 24: 180, 168: 900 }
+const period = hours => (hours === 168 ? '7 天' : `${hours} 小时`)
+const utilization = v =>
+  v == null ? '—' : v > 0 && v < 0.01 ? '<0.01%' : `${Number(v.toFixed(2))}%`
+function useOverviewHistory(cluster, time, kind, hours, list) {
   const [result, setResult] = useState({})
   useEffect(() => {
+    if (!kind) return undefined
     let active = true
+    const scope = { cluster, kind, hours }
     const end = Math.floor(time.getTime() / 1000)
-    const start = end - hours * 3600
-    const step = hours * 30
+    const step = steps[hours]
+    // Use (start, end] so adjacent windows do not share a sample.
+    const start = end - hours * 3600 + step
     const failed = () => {
-      if (active) setResult({ hours, error: true })
+      if (active) setResult({ ...scope, error: true })
     }
     request
       .get(
@@ -83,21 +95,56 @@ function Trends({ cluster, time, kind, base }) {
         {},
         () => null
       )
-      .then(response => {
+      .then(async response => {
         if (!active) return
         if (!response) return failed()
         const cards = readDevices(response, true).filter(c => c.kind === kind)
-        setResult({
-          hours,
-          points: historyPoints(cards, start, end, step),
+        const points = historyPoints(cards, start, end, step)
+        const summary = activity(list, cards, points, start, end, step)
+        const pending = [...summary.pending]
+        const snapshot = {
+          ...scope,
+          points,
+          summary,
           partial: response.results?.some(r => r.error),
-        })
+        }
+        setResult({ ...snapshot, idle: pending.length ? null : summary.idle })
+        if (!pending.length) return
+        let idle = summary.idle
+        let missing = false
+        async function worker() {
+          while (active && pending.length) {
+            const { node, ids } = pending.shift()
+            const report = await call(
+              'get',
+              `${endpoint(cluster)}/assignments/${encodeURIComponent(node)}`
+            ).catch(() => null)
+            const count = allocatedZeros(ids, report)
+            if (count == null) missing = true
+            else idle += count
+          }
+        }
+        await Promise.all(
+          Array.from({ length: Math.min(3, pending.length) }, worker)
+        )
+        if (active)
+          setResult({ ...snapshot, idle: missing ? null : idle, missing })
       })
       .catch(failed)
     return () => {
       active = false
     }
-  }, [hours, cluster, time, kind])
+  }, [hours, cluster, time, kind, list])
+  return result.cluster === cluster &&
+    result.hours === hours &&
+    result.kind === kind
+    ? result
+    : {}
+}
+
+function Trends({ kind, base, hours, result }) {
+  const [metric, setMetric] = useState('utilization')
+  const [key, name, suffix, color] = charts.find(([k]) => k === metric)
   const label = t =>
     hours < 24
       ? clock(t).slice(0, 5)
@@ -112,17 +159,9 @@ function Trends({ cluster, time, kind, base }) {
     <section>
       <h2>
         {kind} 算力趋势 · 集群汇总
-        <select
-          aria-label="趋势时间范围"
-          value={hours}
-          onChange={e => setHours(Number(e.target.value))}
-        >
-          {[1, 6, 24, 168].map(h => (
-            <option key={h} value={h}>
-              最近 {h === 168 ? '7 天' : `${h} 小时`}
-            </option>
-          ))}
-        </select>
+        <small>
+          近 {period(hours)} · 每 {steps[hours]} 秒采样
+        </small>
       </h2>
       <div className={styles.trendToolbar}>
         <div className={styles.segment} role="group" aria-label="集群趋势指标">
@@ -171,7 +210,9 @@ function Trends({ cluster, time, kind, base }) {
                     />
                     <Tooltip
                       labelFormatter={label}
-                      formatter={v => unit(v, suffix)}
+                      formatter={v =>
+                        key === 'utilization' ? utilization(v) : unit(v, suffix)
+                      }
                     />
                     <Line
                       dataKey={key}
@@ -189,7 +230,8 @@ function Trends({ cluster, time, kind, base }) {
             </div>
           </div>
           <small>
-            按各采样时刻上报的整卡统计，显存使用率按容量加权。缺少采样的时段留空。
+            平均与峰值按集群各时刻的整卡平均利用率统计，缺样不补零。活跃与低利用率要求采样覆盖至少
+            90% 且包含最新点。空闲仅表示采样时未观察到计算，不代表可释放。
           </small>
         </>
       )}
@@ -262,11 +304,18 @@ function Breakdown({ nodes, base }) {
 
 export function Overview({ nodes, base, cluster, time }) {
   const [selected, setSelected] = useState('GPU')
-  const sets = ['GPU', 'NPU']
-    .map(kind => ({ kind, list: byKind(nodes, kind) }))
-    .filter(s => s.list.length)
+  const [hours, setHours] = useState(1)
+  const sets = useMemo(
+    () =>
+      ['GPU', 'NPU']
+        .map(kind => ({ kind, list: byKind(nodes, kind) }))
+        .filter(s => s.list.length),
+    [nodes]
+  )
+  const { kind, list } = sets.find(s => s.kind === selected) || sets[0] || {}
+  const result = useOverviewHistory(cluster, time, kind, hours, list)
+  const { summary } = result
   if (!sets.length) return <section>暂无加速卡资源或监控数据</section>
-  const { kind, list } = sets.find(s => s.kind === selected) || sets[0]
   const cards = list.flatMap(n => n.cards)
   const whole = list.flatMap(n => n.resources).filter(r => !r.partitioned)
   const { allocated, capacity, remaining } = totals(whole)
@@ -276,6 +325,13 @@ export function Overview({ nodes, base, cluster, time }) {
     .filter(n => n.resources.some(r => !r.partitioned))
     .map(estimate)
   const unknown = estimates.filter(e => e.value == null).length
+  const coverage = summary?.covered
+    ? `有效采样 ${summary.covered} / ${expected} 卡`
+    : result.error
+    ? '历史指标读取失败'
+    : result.points
+    ? '历史样本不足'
+    : '正在读取历史指标…'
   const stats = [
     [
       `${kind} 就绪节点`,
@@ -295,16 +351,36 @@ export function Overview({ nodes, base, cluster, time }) {
         : estimates.reduce((s, e) => s + e.value, 0),
       unknown ? `${unknown} 台节点数据不足` : '已启用资源池内的整卡',
     ],
-    [
-      '待核查节点',
-      list.filter(n => n.check).length,
-      '无整卡申请但显存占用 ≥ 1 GiB',
-    ],
     ['剩余整卡', whole.length ? remaining : '—', '未被 Pod 申请'],
     [
       '平均利用率',
-      percent(m.utilization),
-      `采集 ${m.samples} / ${expected} 卡`,
+      utilization(summary?.mean),
+      summary?.mean == null
+        ? coverage
+        : `近 ${period(hours)} · 峰值 ${utilization(summary.peak)}`,
+      `实时 ${utilization(m.utilization)} · 采集 ${m.samples} / ${expected} 卡`,
+    ],
+    [
+      '活跃卡数',
+      summary?.covered ? summary.active : '—',
+      '时段内出现计算活动',
+      coverage,
+    ],
+    [
+      '低利用率卡数',
+      summary?.covered ? summary.low : '—',
+      '活跃卡中平均利用率低于 10%',
+      coverage,
+    ],
+    [
+      '已分配空闲卡数',
+      summary?.complete && whole.length ? result.idle ?? '—' : '—',
+      '当前已分配且采样全为零',
+      result.missing
+        ? '缺少可核对的单卡分配'
+        : summary?.complete
+        ? `完整采样 ${summary.complete} / ${expected} 卡`
+        : '完整样本不足',
     ],
     [
       '显存使用率',
@@ -316,9 +392,9 @@ export function Overview({ nodes, base, cluster, time }) {
   ]
   return (
     <div className={styles.dashboard}>
-      {sets.length > 1 && (
-        <div className={styles.switcher}>
-          {sets.map(s => (
+      <div className={styles.switcher}>
+        {sets.length > 1 &&
+          sets.map(s => (
             <button
               key={s.kind}
               aria-pressed={s.kind === kind}
@@ -327,14 +403,26 @@ export function Overview({ nodes, base, cluster, time }) {
               {s.kind}
             </button>
           ))}
-        </div>
-      )}
+        <span>统计时段</span>
+        <select
+          aria-label="趋势时间范围"
+          value={hours}
+          onChange={e => setHours(Number(e.target.value))}
+        >
+          {[1, 6, 24, 168].map(h => (
+            <option key={h} value={h}>
+              近 {period(h)}
+            </option>
+          ))}
+        </select>
+      </div>
       <div className={styles.stats}>
-        {stats.map(([title, value, detail]) => (
+        {stats.map(([title, value, detail, extra]) => (
           <section key={title}>
             {title}
             <strong>{value}</strong>
             <small>{detail}</small>
+            {extra && <small>{extra}</small>}
             {title === '显存使用率' && m.total > 0 && (
               <small>
                 剩余 {formatGiB(m.total - m.used)} GiB
@@ -349,7 +437,7 @@ export function Overview({ nodes, base, cluster, time }) {
         Pod 限额和亲和性影响。
       </div>
       <Breakdown nodes={list} base={base} />
-      <Trends key={cluster + kind} {...{ cluster, time, kind, base }} />
+      <Trends key={cluster + kind} {...{ hours, result, kind, base }} />
     </div>
   )
 }
@@ -540,7 +628,7 @@ function CardTable({ cards, selected, onSelect }) {
             key={c.id}
             className={selected === c.id ? styles.selected : undefined}
           >
-            <td title={c.uuid}>
+            <td title={c.deviceID || c.uuid}>
               {onSelect ? (
                 <button onClick={() => onSelect(c.id)}>{c.name}</button>
               ) : (
@@ -720,7 +808,7 @@ function History({ card, cluster, time }) {
           ))}
         </select>
       </h2>
-      <small>{card.uuid}</small>
+      <small>{card.deviceID || card.uuid}</small>
       {points?.length ? (
         <>
           <div className={styles.legend}>

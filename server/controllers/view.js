@@ -53,7 +53,12 @@ const renderView = async ctx => {
       user,
       runtime,
       clusterRole,
-      config: { ...clientConfig, supportGpuType, gitopsEngine },
+      config: {
+        ...clientConfig,
+        supportGpuType,
+        gitopsEngine,
+        computeEnabled: process.env.PANSHU_COMPUTE_ENABLED !== 'false',
+      },
     })
   } catch (err) {
     await renderViewErr(ctx, err)

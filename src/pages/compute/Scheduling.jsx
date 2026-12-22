@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { SaveTemplate, placements, priorityNames } from './Dispatch'
 import { diagnosticPath } from '../operations/model'
 import { status, duration, estimate } from './insights'
+import { assignmentID, processAvailable } from './data'
 import { useData } from './aiData'
 import {
   available,
@@ -444,9 +445,7 @@ function Inventory({ nodes, cluster, base, time }) {
     let active = true
     const queue = nodes
       .slice(current * 12, current * 12 + 12)
-      .filter(n =>
-        n.cards.some(c => c.kind === 'GPU' && c.uuid && !c.partition)
-      )
+      .filter(n => n.cards.some(assignmentID))
     async function worker() {
       while (active && queue.length) {
         const { name } = queue.shift()
@@ -516,19 +515,20 @@ function Inventory({ nodes, cluster, base, time }) {
               : [{ id: n.name, name: '未采集' }]
             return list.map(c => {
               const resource = wholeResource(n)
+              const id = assignmentID(c)
               const report =
-                reports.cluster === cluster &&
-                reports.time === time &&
-                c.kind === 'GPU' &&
-                !c.partition &&
-                c.uuid
+                reports.cluster === cluster && reports.time === time && id
                   ? reports.items[n.name]
                   : null
               const owners = report?.kubelet
-                ? (report.allocations || []).filter(a => a.uuid === c.uuid)
+                ? (report.allocations || []).filter(
+                    a => (a.deviceID || a.uuid) === id
+                  )
                 : []
-              const processes = report?.nvidia
-                ? (report.processes || []).filter(a => a.uuid === c.uuid)
+              const processes = processAvailable(report, c)
+                ? (report.processes || []).filter(
+                    a => (a.deviceID || a.uuid) === id
+                  )
                 : []
               return (
                 <tr key={c.id}>
@@ -540,7 +540,7 @@ function Inventory({ nodes, cluster, base, time }) {
                     >
                       {c.name}
                     </Link>
-                    <small>{c.uuid}</small>
+                    <small>{id || c.uuid}</small>
                   </td>
                   <td>
                     {n.name}
@@ -559,7 +559,8 @@ function Inventory({ nodes, cluster, base, time }) {
                   <td>
                     {owners.length
                       ? '已分配'
-                      : report?.kubelet
+                      : report?.kubelet &&
+                        !(c.kind === 'NPU' && report.ascendConflict)
                       ? '未匹配运行容器'
                       : '单卡归属待确认'}
                     {resource && (

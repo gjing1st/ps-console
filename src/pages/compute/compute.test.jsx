@@ -3,7 +3,15 @@ import { render, unmountComponentAtNode } from 'react-dom'
 import { act } from 'react-dom/test-utils'
 import { MemoryRouter, Route } from 'react-router-dom'
 import Compute from './index'
-import { byKind, distribution, historyPoints, metrics } from './dashboard'
+import Assignments from './Assignments'
+import {
+  activity,
+  allocatedZeros,
+  byKind,
+  distribution,
+  historyPoints,
+  metrics,
+} from './dashboard'
 import { computeNodes, readDevices, trend } from './data'
 
 jest.mock('utils/events', () => ({ eventKeys: {} }))
@@ -38,6 +46,57 @@ test('keeps zero utilization, distinct node, MIG and NPU samples and missing val
   ).toEqual([20, null])
 })
 
+test('matches Ascend assignments by node and device, distinguishing missing process data', async () => {
+  globals.app = { isMultiCluster: false }
+  const [card] = readDevices({
+    results: [
+      sample('device_npu_utilization', { node: 'worker', id: '0' }, '0'),
+    ],
+  })
+  const report = {
+    at: new Date(),
+    kubelet: true,
+    nvidia: true,
+    allocations: [
+      { deviceID: 'npu-0', namespace: 'team', pod: 'train', container: 'main' },
+    ],
+    processes: [{ deviceID: 'npu-1', pid: 111, name: 'other' }],
+  }
+  global.request = { get: jest.fn(async () => report) }
+  const root = document.createElement('div')
+  const show = async time => {
+    await act(async () => {
+      render(
+        <MemoryRouter>
+          <Assignments cluster="default" card={card} time={time} />
+        </MemoryRouter>,
+        root
+      )
+      await new Promise(resolve => setTimeout(resolve, 10))
+    })
+  }
+  try {
+    await show(1)
+    expect(request.get.mock.calls[0][0]).toMatch(/assignments\/worker$/)
+    expect(root.textContent).toContain('team / train / main')
+    expect(root.textContent).toContain('归属采集不完整')
+    report.ascend = { 'npu-0': true }
+    await show(2)
+    expect(root.textContent).toContain('已分配，未发现计算进程')
+    report.processes.push({
+      deviceID: 'npu-0',
+      pid: 112,
+      name: 'python',
+      memoryMiB: 320,
+    })
+    await show(3)
+    expect(root.textContent).toContain('320 MiB')
+    expect(root.textContent).not.toContain('other')
+  } finally {
+    unmountComponentAtNode(root)
+  }
+})
+
 test('opens compute overview, nodes and selected card history through the actual stores', async () => {
   globals.app = { isMultiCluster: false }
   const item = {
@@ -60,7 +119,14 @@ test('opens compute overview, nodes and selected card history through the actual
   global.request = {
     get: jest.fn(async (url, params) => {
       if (url.includes('resources.kubesphere.io')) return { items: [item] }
-      if (params.start) return { results: [] }
+      if (params.start) {
+        const series = sample('device_gpu_utilization', gpu, '0')
+        series.data.result[0].values = [
+          [params.start, '0'],
+          [params.end, params.step === '30s' ? '20' : '40'],
+        ]
+        return { results: [series] }
+      }
       if (url.endsWith('/configmaps'))
         return {
           items: [
@@ -189,6 +255,17 @@ test('opens compute overview, nodes and selected card history through the actual
     })
     expect(root.textContent).not.toContain('NPU')
     expect(root.textContent).toContain('GPU 算力趋势')
+    expect(root.textContent).not.toContain('待核查节点')
+    expect(root.textContent).toContain('平均利用率10%近 1 小时 · 峰值 20%')
+    expect(root.textContent).toContain('实时 25%')
+    const range = root.querySelector('[aria-label="趋势时间范围"]')
+    await act(async () => {
+      range.value = '6'
+      range.dispatchEvent(new Event('change', { bubbles: true }))
+      await settle()
+    })
+    expect(root.textContent).toContain('平均利用率20%近 6 小时 · 峰值 40%')
+    expect(root.textContent).toContain('历史样本不足')
     expect(
       request.get.mock.calls.some(
         ([url, p]) =>
@@ -461,4 +538,62 @@ test('weights memory by capacity, preserves gaps and distinguishes missing sampl
     },
   ])
   expect(metrics([{ power_watts: 0 }], 2).power).toBeNull()
+})
+
+test('counts sampled activity and confirms only fully covered, assigned idle cards', () => {
+  const cards = [0, 1, 2, 3, 4].map(id => ({
+    id,
+    kind: 'NPU',
+    deviceID: `npu-${id}`,
+    utilization: 0,
+  }))
+  const rows = cards.map(c => ({
+    ...c,
+    utilization: Array.from({ length: 11 }, (_, t) => [t, '0']),
+  }))
+  rows[1].utilization[0][1] = '11'
+  rows[2].utilization[0][1] = '100'
+  rows[2].utilization[1][1] = '10'
+  rows[3].utilization.pop()
+  rows[4].utilization.shift()
+  const r = {
+    resource: 'huawei.com/npu',
+    allocated: 5,
+    allocatable: 5,
+    capacityInfo: {},
+  }
+  const node = { name: 'worker', cards, resources: [r] }
+  const stats = () =>
+    activity([node], rows, historyPoints(rows, 0, 10, 1), 0, 10, 1)
+  expect(stats()).toMatchObject({
+    active: 2,
+    low: 1,
+    covered: 4,
+    complete: 3,
+    idle: 1,
+    pending: [],
+  })
+  r.allocated = 3
+  expect(stats().pending).toEqual([{ node: 'worker', ids: ['npu-0'] }])
+  expect(allocatedZeros(['npu-0'], null)).toBeNull()
+  expect(
+    allocatedZeros(['npu-0'], { kubelet: true, ascendConflict: true })
+  ).toBeNull()
+  expect(
+    allocatedZeros(['npu-0'], {
+      kubelet: true,
+      allocations: [{ deviceID: 'npu-1' }],
+    })
+  ).toBe(0)
+  expect(
+    allocatedZeros(['GPU-a'], {
+      kubelet: true,
+      allocations: [{ uuid: 'GPU-a' }],
+    })
+  ).toBe(1)
+  expect(activity([node], [], [], 0, 10, 1)).toMatchObject({
+    mean: null,
+    peak: null,
+    covered: 0,
+  })
 })

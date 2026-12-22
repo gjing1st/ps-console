@@ -66,10 +66,9 @@ export default [
         path: '/operations/:cluster?/:section?',
         component: Operations,
       },
-      {
-        path: '/compute/:cluster?/:section?',
-        component: Compute,
-      },
+      ...(globals.config?.computeEnabled === false
+        ? []
+        : [{ path: '/compute/:cluster?/:section?', component: Compute }]),
       {
         path: '/clusters',
         component: Clusters,

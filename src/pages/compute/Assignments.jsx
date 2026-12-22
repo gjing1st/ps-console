@@ -1,13 +1,15 @@
 import React, { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { diagnosticPath } from '../operations/model'
+import { assignmentID, processAvailable } from './data'
 import styles from './index.scss'
 import { call, endpoint } from './schedule'
 
 export default function Assignments({ cluster, card, time, pool }) {
   const [report, setReport] = useState(null)
-  const { node, uuid, kind } = card
-  const enabled = kind === 'GPU' && !!uuid && !card.partition
+  const { node, kind } = card
+  const id = assignmentID(card)
+  const enabled = !!id
   useEffect(() => {
     if (!enabled) return undefined
     let active = true
@@ -28,9 +30,13 @@ export default function Assignments({ cluster, card, time, pool }) {
     }
   }, [cluster, node, enabled, time])
   if (!enabled)
-    return <section>当前设备缺少可核对的整卡 GPU UUID，归属待确认。</section>
-  const owners = (report?.allocations || []).filter(a => a.uuid === uuid)
-  const processes = (report?.processes || []).filter(p => p.uuid === uuid)
+    return <section>当前设备缺少可核对的整卡设备标识，归属待确认。</section>
+  const owners = (report?.allocations || []).filter(
+    a => (a.deviceID || a.uuid) === id
+  )
+  const processes = (report?.processes || []).filter(
+    p => (p.deviceID || p.uuid) === id
+  )
   const owner = a =>
     a ? [a.namespace, a.pod, a.container].join(' / ') : '来源待确认'
   const ownerLink = a =>
@@ -44,9 +50,11 @@ export default function Assignments({ cluster, card, time, pool }) {
     ) : (
       owner(a)
     )
+  const available = processAvailable(report, card)
+  const conflict = kind === 'NPU' && report?.ascendConflict && !owners.length
   const unknown = processes.filter(p => !p.owner?.pod).length
   const summary =
-    !report?.nvidia || !report?.kubelet
+    !available || !report?.kubelet || conflict
       ? '归属采集不完整'
       : unknown
       ? `${unknown} 个进程来源待确认`
@@ -63,7 +71,7 @@ export default function Assignments({ cluster, card, time, pool }) {
         设备归属 · {node} / {card.name}
       </h2>
       <div className={styles.summaryLine}>
-        {pool} · {uuid} · 利用率{' '}
+        {pool} · {id} · 利用率{' '}
         {card.utilization == null ? '—' : `${card.utilization}%`} · 显存占用{' '}
         {card.memory_used_bytes == null
           ? '—'
@@ -83,9 +91,11 @@ export default function Assignments({ cluster, card, time, pool }) {
                 ? 'Kubelet 映射不可用'
                 : owners.length
                 ? owners.map(a => <div key={owner(a)}>{ownerLink(a)}</div>)
-                : '没有匹配的 UUID 分配记录'}
-              <h3>GPU 计算进程</h3>
-              {!report.nvidia ? (
+                : conflict
+                ? '节点设备分配记录存在冲突，归属待确认'
+                : '没有匹配的设备分配记录'}
+              <h3>{kind} 计算进程</h3>
+              {!available ? (
                 '驱动未提供可用进程数据'
               ) : !processes.length ? (
                 '未发现计算进程'
@@ -95,7 +105,7 @@ export default function Assignments({ cluster, card, time, pool }) {
                     <tr>
                       <th>PID</th>
                       <th>进程</th>
-                      <th>显存</th>
+                      <th>{kind === 'NPU' ? 'HBM' : '显存'}</th>
                       <th>项目 / Pod / 容器</th>
                     </tr>
                   </thead>

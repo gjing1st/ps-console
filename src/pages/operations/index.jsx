@@ -212,12 +212,13 @@ function Summary({ cluster, data, monitor, hours, setHours, embedded }) {
             <strong>{num}</strong>
           </Link>
         ))}
-        {Object.entries(cards).map(([k, v]) => (
-          <Link key={k} title={k} to={`/compute/${cluster}`}>
-            {k === 'nvidia.com/gpu' ? 'GPU' : k.split('/').pop()} 可分配总量
-            <strong>{v}</strong>
-          </Link>
-        ))}
+        {globals.config?.computeEnabled !== false &&
+          Object.entries(cards).map(([k, v]) => (
+            <Link key={k} title={k} to={`/compute/${cluster}`}>
+              {k === 'nvidia.com/gpu' ? 'GPU' : k.split('/').pop()} 可分配总量
+              <strong>{v}</strong>
+            </Link>
+          ))}
       </div>
       <section>
         <header>

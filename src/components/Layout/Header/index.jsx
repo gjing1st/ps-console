@@ -121,16 +121,18 @@ class Header extends React.Component {
             >
               {t('WORKBENCH')}
             </Button>
-            <Button
-              type="flat"
-              icon="cluster"
-              onClick={this.handleLinkClick('/compute')}
-              className={classnames({
-                [styles.active]: location.pathname.startsWith('/compute'),
-              })}
-            >
-              算力中心
-            </Button>
+            {globals.config.computeEnabled !== false && (
+              <Button
+                type="flat"
+                icon="cluster"
+                onClick={this.handleLinkClick('/compute')}
+                className={classnames({
+                  [styles.active]: location.pathname.startsWith('/compute'),
+                })}
+              >
+                算力中心
+              </Button>
+            )}
             <Button
               type="flat"
               icon="monitor"

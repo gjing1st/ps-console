@@ -1,4 +1,4 @@
-import { totals } from './data'
+import { totals, assignmentID } from './data'
 
 const fields = [
   'utilization',
@@ -128,4 +128,79 @@ export function historyPoints(cards, start, end, step) {
   return [...points]
     .sort(([a], [b]) => a - b)
     .map(([time, samples]) => ({ time, ...metrics(samples) }))
+}
+
+// Window values use the same cluster averages as the trend line.
+export function activity(nodes, history, points, start, end, step) {
+  const values = points.map(p => p.utilization).filter(Number.isFinite)
+  const mean = values.length
+    ? values.reduce((a, b) => a + b, 0) / values.length
+    : null
+  const peak = values.length ? Math.max(...values) : null
+  const series = new Map(history.map(c => [c.id, c]))
+  let active = 0
+  let low = 0
+  let covered = 0
+  let idle = 0
+  let complete = 0
+  const pending = []
+  const expected = (end - start) / step + 1
+  nodes.forEach(node => {
+    const zero = []
+    node.cards.forEach(card => {
+      const row = series.get(card.id)
+      if (!row || row.uuid !== card.uuid || card.partition) return
+      const samples = new Map()
+      for (const [t, v] of row.utilization || []) {
+        if (
+          t >= start &&
+          t <= end &&
+          v != null &&
+          v !== '' &&
+          +v >= 0 &&
+          +v <= 100
+        )
+          samples.set(t, +v)
+      }
+      if (samples.size < expected * 0.9 || !samples.has(end)) return
+      const total = [...samples.values()].reduce((a, b) => a + b, 0)
+      covered++
+      if (samples.size === expected && Number.isFinite(card.utilization))
+        complete++
+      if (total > 0) {
+        active++
+        if (total / samples.size < 10) low++
+      } else if (samples.size === expected && card.utilization === 0) {
+        zero.push(card)
+      }
+    })
+    if (!zero.length) return
+    const [r] = node.resources
+    if (node.resources.length === 1 && !r.partitioned && r.allocated === 0)
+      return
+    // Only a complete, exclusive, fully allocated node determines the
+    // intersection without an individual Kubelet mapping.
+    if (
+      node.resources.length === 1 &&
+      r.capacityInfo &&
+      !r.partitioned &&
+      r.allocatable === node.cards.length &&
+      r.allocated === r.allocatable &&
+      r.resource === 'huawei.com/npu'
+    ) {
+      idle += zero.length
+    } else {
+      pending.push({ node: node.name, ids: zero.map(assignmentID) })
+    }
+  })
+  return { mean, peak, active, low, covered, complete, idle, pending }
+}
+
+export function allocatedZeros(ids, report) {
+  if (!report?.kubelet || report.ascendConflict || ids.some(id => !id))
+    return null
+  const assigned = new Set(
+    (report.allocations || []).map(a => a.deviceID || a.uuid)
+  )
+  return ids.filter(id => assigned.has(id)).length
 }

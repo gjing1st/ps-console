@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react'
 import PodMonitor from 'stores/monitoring/pod'
 import { safeDump, safeLoad } from 'js-yaml'
 import { Link } from 'react-router-dom'
+import { assignmentID } from './data'
 import { status } from './insights'
 import { call, core, endpoint, managedKey, workload } from './schedule'
 import confirmAction from './confirmAction'
@@ -244,7 +245,8 @@ function Usage({ cluster, task, nodes, time }) {
       }
       const ids = (report?.allocations || [])
         .filter(a => a.namespace === namespace && a.pod === name)
-        .map(a => a.uuid)
+        .map(a => a.deviceID || a.uuid)
+        .filter(Boolean)
       setValues({
         cpu: sample('pod_cpu_usage', 1, ' 核'),
         memory: sample('pod_memory_usage_wo_cache', 1048576, ' MiB'),
@@ -259,7 +261,7 @@ function Usage({ cluster, task, nodes, time }) {
   const cards =
     nodes
       .find(n => n.name === node)
-      ?.cards.filter(c => !c.partition && values.ids.includes(c.uuid)) || []
+      ?.cards.filter(c => values.ids.includes(assignmentID(c))) || []
   return (
     <div className={styles.summary}>
       <span>CPU {values.cpu}</span>
