@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useState, useEffect } from 'react'
 import {
   LineChart,
   Line,
@@ -53,6 +53,8 @@ const phase = o =>
 const name = o => o.metadata.name
 const modelTitle = o => `${name(o)} · ${o.spec.version}`
 export default function AI({
+  provided,
+  requestCapacity,
   cluster,
   section,
   base,
@@ -65,26 +67,58 @@ export default function AI({
   const prefix = globals.app.isMultiCluster ? `/clusters/${cluster}` : ''
   const api = `kapis${prefix}/ai.panshu.io/v1alpha1`
   const stats = ['usage', 'ranking', 'efficiency'].includes(section)
-  const settings = useData(!stats && `${api}/settings`, time)
+  const fallback = useData(!provided && !stats && `${api}/settings`, time)
+  const settings = provided || fallback
   if (stats) return <Usage {...{ section, time, api }} />
   const projects = settings.data?.projects || []
   const ns = projects.includes(project) ? project : projects[0]
   const studio = ['instances', 'workspaces'].includes(section)
   const images = settings.data?.studioImages || {}
-  if (!ns || (studio ? !Object.keys(images).length : !settings.data?.image))
+  if (!settings.data)
     return (
       <section>
         <h2>{pages[section]}</h2>
         <p>
-          {settings.error ||
-            (!settings.data
-              ? '正在读取扩展配置…'
-              : studio
-              ? '请配置 ai_projects，并导入 JupyterLab 或 VS Code Web 扩展镜像。'
-              : '请先导入 vLLM 扩展镜像，并在安装配置中设置推理项目和内网镜像地址。')}
+          {settings.denied
+            ? '您没有查看此环境的权限，请联系平台管理员。'
+            : settings.error || '正在读取环境配置…'}
         </p>
       </section>
     )
+  const ready = studio ? Object.keys(images).length > 0 : !!settings.data.image
+  if (!ns || !ready) {
+    const restricted = !ns && settings.data.configured && !settings.data.admin
+    const title = studio ? 'AI 开发环境' : '模型推理环境'
+    return (
+      <section className={styles.welcome}>
+        <h2>{restricted ? '暂无可访问的项目' : `${title}尚未启用`}</h2>
+        <p>
+          {restricted
+            ? '请联系项目管理员为您开通对应的项目权限。'
+            : studio
+            ? '通过浏览器使用 JupyterLab 或 VS Code Web，在工作空间中保存代码和数据。'
+            : '启用后即可管理模型、部署推理服务并在线体验模型。'}
+        </p>
+        {!restricted &&
+          (settings.data.admin ? (
+            <>
+              <p>
+                {!ns && '尚未选择开放项目。'}
+                {!ready &&
+                  (studio
+                    ? '请至少配置一种开发工具。'
+                    : '请配置推理运行环境。')}
+              </p>
+              <Link to={base + (studio ? '/studioConfig' : '/servingConfig')}>
+                前往配置 →
+              </Link>
+            </>
+          ) : (
+            <p>请联系平台管理员启用此功能。</p>
+          ))}
+      </section>
+    )
+  }
   const root = `apis${prefix}/compute.panshu.io/v1alpha1/namespaces/${ns}`
   return (
     <div className={styles.schedule}>
@@ -109,11 +143,14 @@ export default function AI({
       </section>
       {studio ? (
         <Studio
+          defaults={settings.data}
+          requestCapacity={requestCapacity}
           key={ns}
           {...{ cluster, root, section, base, nodes, time, reload, ns, images }}
         />
       ) : (
         <Catalog
+          requestCapacity={requestCapacity}
           key={ns}
           {...{ cluster, root, section, base, nodes, time, reload, ns }}
           api={`${api}/namespaces/${ns}`}
@@ -124,6 +161,7 @@ export default function AI({
 }
 
 function Catalog({
+  requestCapacity,
   root,
   section,
   api,
@@ -134,7 +172,8 @@ function Catalog({
   time,
   reload,
 }) {
-  const models = useData(`${root}/aimodels`, time)
+  const needsModels = ['models', 'serving'].includes(section)
+  const models = useData(needsModels && `${root}/aimodels`, time)
   const services = useData(`${root}/inferenceservices`, time)
   const pvc = useData(
     section === 'models' && `${core(cluster, ns)}/persistentvolumeclaims`,
@@ -148,6 +187,10 @@ function Catalog({
     time
   )
   const [edit, set] = useState(null)
+  useEffect(() => {
+    if (section === 'serving' && requestCapacity)
+      requestCapacity(edit ? section : '')
+  }, [!!edit, section, requestCapacity])
   const [error, warn] = useState('')
   const [busy, wait] = useState(false)
   const [selected, choose] = useState(
@@ -208,7 +251,7 @@ function Catalog({
       wait(false)
     }
   }
-  if (!services.data || !models.data)
+  if (!services.data || (needsModels && !models.data))
     return <section>{issue || '正在读取模型和服务…'}</section>
   if (['inference', 'playground'].includes(section))
     return (

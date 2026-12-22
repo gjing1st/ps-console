@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { byName } from './refresh'
 import { call, endpoint, core, dns } from './schedule'
 import { duration } from './insights'
 import { diagnosticPath } from '../operations/model'
@@ -19,7 +20,7 @@ export function useList(api, time, labelSelector) {
     let active = true
     call('get', api, labelSelector ? { labelSelector } : {})
       .then(data => {
-        if (active) set({ api, items: data.items || [] })
+        if (active) set({ api, items: [...(data.items || [])].sort(byName) })
       })
       .catch(e => {
         if (active)
@@ -55,7 +56,9 @@ export function Queue({ cluster, time, base }) {
     )
     .sort(
       (a, b) =>
-        b.priority - a.priority || Date.parse(a.created) - Date.parse(b.created)
+        b.priority - a.priority ||
+        Date.parse(a.created) - Date.parse(b.created) ||
+        byName(a, b)
     )
   return (
     <section>
@@ -269,13 +272,24 @@ export function SaveTemplate({ cluster, form, run, busy }) {
     </button>
   )
 }
-export function Templates({ cluster, base, project, setProject, history }) {
+export function Templates({
+  cluster,
+  base,
+  project,
+  setProject,
+  history,
+  time,
+}) {
   const [ns, set] = useState(project || 'default')
   const [tick, reload] = useState(0)
   const [msg, notify] = useState('')
   const api =
     dns.test(ns) && ns.length <= 63 ? `${core(cluster, ns)}/configmaps` : ''
-  const { items, error } = useList(api, tick, `${marker}=true`)
+  const { items, error } = useList(
+    api,
+    `${Number(time)}:${tick}`,
+    `${marker}=true`
+  )
   const rows = (items || []).filter(c => c.metadata.name.startsWith(prefix))
   async function remove(c) {
     if (!(await confirmAction(`删除项目 ${ns} 的模板 ${c.metadata.name}？`)))

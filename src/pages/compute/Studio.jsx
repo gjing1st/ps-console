@@ -1,5 +1,6 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { paused } from './refresh'
 import { call, core } from './schedule'
 import DeviceSelect from './DeviceSelect'
 import { useData, fail } from './aiData'
@@ -81,6 +82,8 @@ export default function Studio({
   time,
   reload,
   images,
+  defaults,
+  requestCapacity,
   root,
 }) {
   const volumes = section === 'workspaces'
@@ -92,9 +95,18 @@ export default function Studio({
     `${pvcs}?labelSelector=${encodeURIComponent(`${label}=true`)}`,
     time
   )
-  const instances = jobs.data?.items || []
+  const [recent, update] = useState({})
+  const instances = (jobs.data?.items || []).map(item => {
+    const fetched = recent[item.metadata.uid]
+    return fetched && fetched.source === item ? fetched.value : item
+  })
   const claims = disks.data?.items || []
   const [draft, set] = useState(null)
+  const [tracked, track] = useState('')
+  const wantsCard = draft?.cards > 0
+  useEffect(() => {
+    if (requestCapacity) requestCapacity(wantsCard ? section : '')
+  }, [wantsCard, requestCapacity, section])
   const [busy, wait] = useState(false)
   const [error, warn] = useState('')
   const pools = useData(
@@ -110,12 +122,66 @@ export default function Studio({
       c.status?.phase !== 'Lost' &&
       !instances.some(i => i.spec.claim === name(c))
   )
+  useEffect(() => {
+    if (!tracked || volumes || draft || !jobs.data) return undefined
+    let live = true
+    let timer
+    let attempts = 0
+    let pending = jobs.data.items.filter(
+      item =>
+        name(item) === tracked &&
+        (item.status?.observedGeneration !== item.metadata.generation ||
+          ['Starting', 'Stopping'].includes(item.status?.phase))
+    )
+    async function poll() {
+      if (!paused()) {
+        attempts += 1
+        const next = []
+        for (const item of pending) {
+          if (!live) return
+          try {
+            const value = await call('get', `${api}/${name(item)}`)
+            if (
+              live &&
+              value?.metadata &&
+              value.metadata.uid === item.metadata.uid
+            ) {
+              update(prev => ({
+                ...prev,
+                [item.metadata.uid]: { source: item, value },
+              }))
+              if (
+                value.status?.observedGeneration !==
+                  value.metadata.generation ||
+                ['Starting', 'Stopping'].includes(value.status?.phase)
+              )
+                next.push(item)
+            }
+          } catch (e) {
+            if (e?.status !== 404 && e?.status !== 403) next.push(item)
+          }
+        }
+        pending = next
+      }
+      if (live && pending.length && attempts < 40)
+        timer = setTimeout(poll, 15000)
+    }
+    if (pending.length) timer = setTimeout(poll, 15000)
+    return () => {
+      live = false
+      clearTimeout(timer)
+    }
+  }, [jobs.data, api, volumes, draft, tracked])
   const issue = error || jobs.error || disks.error || pools.error
   async function perform(method, url, data) {
     wait(true)
     warn('')
     try {
       await call(method, url, data)
+      if (!volumes)
+        track(
+          method === 'delete' ? '' : data.metadata?.name || url.split('/').pop()
+        )
       set(null)
       reload()
     } catch (e) {
@@ -269,7 +335,8 @@ export default function Studio({
           onClick={() =>
             set({
               id: '',
-              size: 20,
+              size: defaults?.size || 20,
+              sc: defaults?.storageClass || '',
               tool: Object.keys(images)[0],
               cpu: 2,
               memory: 4,
@@ -290,6 +357,23 @@ export default function Studio({
           {volumes ? '前往开发实例' : '管理工作空间'} →
         </Link>
       </p>
+      {!volumes &&
+        jobs.data &&
+        disks.data &&
+        !instances.length &&
+        !issue &&
+        !draft && (
+          <div className={styles.welcome}>
+            <h3>创建您的第一个开发实例</h3>
+            <p>
+              选择开发工具，按需申请 CPU、内存和加速卡。
+              {!available.length && '请先创建一个可用的工作空间。'}
+            </p>
+            {!available.length && (
+              <Link to={`${base}/workspaces`}>创建工作空间 →</Link>
+            )}
+          </div>
+        )}
       {issue && (
         <div role="alert" className={styles.warning}>
           {issue}

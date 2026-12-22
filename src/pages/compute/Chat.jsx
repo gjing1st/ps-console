@@ -112,7 +112,7 @@ export default function Chat({ url, service }) {
           : '输入问题，测试模型的对话效果。'}
       </div>
       <small>{stats}</small>
-      <form onSubmit={send}>
+      <form data-editing={busy || !!text} onSubmit={send}>
         <textarea
           aria-label="输入问题"
           placeholder="请输入问题"

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { newest, byName } from './refresh'
 import { SaveTemplate, placements, priorityNames } from './Dispatch'
 import { diagnosticPath } from '../operations/model'
 import { status, duration, estimate } from './insights'
@@ -304,6 +305,7 @@ function Pools({ pools, nodes, run, api, busy }) {
       {pool && (
         <section
           className={styles.poolPanel}
+          data-editing="true"
           tabIndex={-1}
           ref={panel}
           aria-label={`管理节点 · ${label}`}
@@ -1196,7 +1198,11 @@ export default function Scheduling({
     ])
       .then(([p, t]) => {
         if (active)
-          setData({ pools: p.items, tasks: t.items, limited: t.denied })
+          setData({
+            pools: [...(p.items || [])].sort(byName),
+            tasks: [...(t.items || [])].sort(newest),
+            limited: t.denied,
+          })
       })
       .catch(err => {
         if (active) {

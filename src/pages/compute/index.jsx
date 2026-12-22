@@ -13,10 +13,14 @@ import AI, { pages } from './AI'
 import Scheduling from './Scheduling'
 import { endpoint, call } from './schedule'
 import { attachCapacity } from './insights'
+import { periods, periodText, useRefresh, byName } from './refresh'
+import Environment, { sections } from './Environment'
+import { useData } from './aiData'
 import styles from './index.scss'
 
 const tabs = {
   ...pages,
+  ...sections,
   overview: '算力概览',
   nodes: '算力节点',
   devices: '单卡监控',
@@ -44,9 +48,10 @@ const groups = [
     ['devices', 'inference', 'health', 'alerts', 'faults'],
   ],
   ['算力运营', 'monitor', ['usage', 'ranking', 'efficiency']],
+  ['系统配置', 'cogwheel', Object.keys(sections)],
 ]
 
-export function ComputeMenu({ cluster, base, section }) {
+export function ComputeMenu({ cluster, base, section, admin }) {
   const current = groups.find(([, , keys]) => keys.includes(section))?.[0]
   const [open, toggle] = useState(current)
   useEffect(() => toggle(current), [current, section])
@@ -67,39 +72,41 @@ export function ComputeMenu({ cluster, base, section }) {
           <Icon name="cluster" size={18} />
           算力概览
         </Link>
-        {groups.map(([label, icon, keys]) => {
-          const expanded = open === label
-          const id = `compute-menu-${keys[0]}`
-          return (
-            <div key={id}>
-              <button
-                type="button"
-                className={styles.group}
-                aria-expanded={expanded}
-                aria-controls={id}
-                data-active={current === label}
-                onClick={() => toggle(expanded ? null : label)}
-              >
-                <Icon name={icon} size={18} />
-                {label}
-                <span aria-hidden="true">
-                  <Icon name="chevron-down" size={16} />
-                </span>
-              </button>
-              <div id={id} hidden={!expanded}>
-                {keys.map(key => (
-                  <Link
-                    key={key}
-                    aria-current={key === section ? 'page' : undefined}
-                    to={`${base}/${key}`}
-                  >
-                    {tabs[key]}
-                  </Link>
-                ))}
+        {groups
+          .filter(([label]) => label !== '系统配置' || admin)
+          .map(([label, icon, keys]) => {
+            const expanded = open === label
+            const id = `compute-menu-${keys[0]}`
+            return (
+              <div key={id}>
+                <button
+                  type="button"
+                  className={styles.group}
+                  aria-expanded={expanded}
+                  aria-controls={id}
+                  data-active={current === label}
+                  onClick={() => toggle(expanded ? null : label)}
+                >
+                  <Icon name={icon} size={18} />
+                  {label}
+                  <span aria-hidden="true">
+                    <Icon name="chevron-down" size={16} />
+                  </span>
+                </button>
+                <div id={id} hidden={!expanded}>
+                  {keys.map(key => (
+                    <Link
+                      key={key}
+                      aria-current={key === section ? 'page' : undefined}
+                      to={`${base}/${key}`}
+                    >
+                      {tabs[key]}
+                    </Link>
+                  ))}
+                </div>
               </div>
-            </div>
-          )
-        })}
+            )
+          })}
       </nav>
     </aside>
   )
@@ -148,15 +155,41 @@ export default function Compute({ match, history, location }) {
 
 function Center({ clusters, cluster, section, history, location }) {
   const [project, setProject] = useState('')
-  const interval = [
-    'instances',
-    'workspaces',
-    'serving',
-    'tasks',
-    'queue',
-  ].includes(section)
-    ? 5
-    : 30
+  const { seconds, choose, tick } = useRefresh(cluster, section)
+  const [refresh, setRefresh] = useState(0)
+  const prefix = globals.app.isMultiCluster ? `/clusters/${cluster}` : ''
+  const ai = `kapis${prefix}/ai.panshu.io/v1alpha1`
+  const view = ['instances', 'workspaces'].includes(section)
+    ? 'studio'
+    : section === 'models'
+    ? 'models'
+    : 'inference'
+  const settings = useData(
+    `${ai}/settings?view=${view}`,
+    pages[section] || sections[section] ? `${refresh}:${tick}` : refresh
+  )
+  const [capacityPage, requestCapacity] = useState('')
+  useEffect(() => requestCapacity(''), [section])
+  const configured =
+    !!settings.data?.projects?.length &&
+    (view === 'studio'
+      ? !!Object.keys(settings.data.studioImages || {}).length
+      : !!settings.data.image)
+  const needsNodes =
+    [
+      'overview',
+      'nodes',
+      'devices',
+      'pools',
+      'tasks',
+      'inventory',
+      'health',
+      'alerts',
+      'faults',
+      'inspection',
+      'quotas',
+    ].includes(section) ||
+    (configured && capacityPage === section)
   const needsCapacity = [
     'overview',
     'nodes',
@@ -169,12 +202,16 @@ function Center({ clusters, cluster, section, history, location }) {
   ].includes(section)
   const [snapshot, setSnapshot] = useState(null)
   const [busy, setBusy] = useState(false)
-  const [refresh, setRefresh] = useState(0)
   const [error, setError] = useState('')
   const base = `/compute/${cluster}`
   useEffect(() => {
     let active = true
-    let timer
+    if (!needsNodes) {
+      setSnapshot({ time: new Date(), nodes: [], monitor: true })
+      setError('')
+      setBusy(false)
+      return undefined
+    }
     const nodesApi = new NodeStore().getResourceUrl({ cluster })
     const monitorApi = new NodeMonitoring({ cluster }).getApi()
     async function load() {
@@ -195,7 +232,7 @@ function Center({ clusters, cluster, section, history, location }) {
           nodes: attachCapacity(
             computeNodes(inventory.items || [], cards),
             capacity
-          ),
+          ).sort(byName),
           time: new Date(),
           monitor:
             !!metrics && !(metrics.results || []).some(series => series.error),
@@ -217,22 +254,23 @@ function Center({ clusters, cluster, section, history, location }) {
       } finally {
         if (active) {
           setBusy(false)
-          timer = setTimeout(load, interval * 1000)
         }
       }
     }
     load()
     return () => {
       active = false
-      clearTimeout(timer)
     }
-  }, [cluster, refresh, interval, needsCapacity, section])
+  }, [cluster, refresh, tick, needsCapacity, needsNodes, section])
   const nodes = snapshot?.nodes || []
   const nodeFilter = new URLSearchParams(location.search).get('node') || ''
   return (
-    <main className={styles.center}>
-      <ComputeMenu {...{ cluster, base, section }} />
-      <div className={styles.content}>
+    <main aria-busy={busy} className={styles.center}>
+      <ComputeMenu
+        admin={settings.data?.admin}
+        {...{ cluster, base, section }}
+      />
+      <div data-compute-content="true" className={styles.content}>
         <div className={styles.head}>
           <h1>{tabs[section]}</h1>
           <select
@@ -247,15 +285,32 @@ function Center({ clusters, cluster, section, history, location }) {
             ))}
           </select>
           <span>
-            {snapshot &&
-              `${snapshot.time.toLocaleTimeString()} 更新 · 每 ${interval} 秒刷新`}
+            {snapshot && `${snapshot.time.toLocaleTimeString()} 更新`}
           </span>
+          <select
+            aria-label="自动刷新间隔"
+            value={seconds}
+            onChange={e => choose(Number(e.target.value))}
+          >
+            {periods.map(n => (
+              <option key={n} value={n}>
+                {n ? `每 ${periodText(n)}刷新` : periodText(n)}
+              </option>
+            ))}
+          </select>
           <button disabled={busy} onClick={() => setRefresh(refresh + 1)}>
             <Icon name="refresh" size={16} />
             刷新
           </button>
         </div>
-        {pages[section] ? (
+        {sections[section] ? (
+          <Environment
+            key={cluster + section}
+            {...{ ai, section, settings, base }}
+            time={snapshot?.time}
+            reload={() => setRefresh(x => x + 1)}
+          />
+        ) : pages[section] ? (
           <>
             {error && needsCapacity && (
               <div role="alert" className={styles.warning}>
@@ -263,6 +318,8 @@ function Center({ clusters, cluster, section, history, location }) {
               </div>
             )}
             <AI
+              provided={settings}
+              requestCapacity={requestCapacity}
               key={cluster + section}
               {...{ cluster, section, base, project, setProject, nodes }}
               time={snapshot?.time || refresh}
@@ -312,7 +369,10 @@ function Center({ clusters, cluster, section, history, location }) {
                 refresh={() => setRefresh(x => x + 1)}
               />
             ) : section === 'templates' ? (
-              <Templates {...{ cluster, base, project, setProject, history }} />
+              <Templates
+                time={snapshot.time}
+                {...{ cluster, base, project, setProject, history }}
+              />
             ) : ['pools', 'inventory', 'tasks'].includes(section) ? (
               <Scheduling
                 draft={location.state?.draft}
