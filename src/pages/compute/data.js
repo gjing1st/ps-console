@@ -61,6 +61,22 @@ export function assignmentID(card) {
   return card.kind === 'NPU' ? card.deviceID : card.uuid
 }
 
+// An exporter count provides no PID or process owner.
+export function processCount(card) {
+  return Number.isSafeInteger(card.process_count) && card.process_count >= 0
+    ? card.process_count
+    : null
+}
+
+export function processLabel(card) {
+  const count = processCount(card)
+  return count == null
+    ? '进程数未采集'
+    : count
+    ? `${count} 个进程`
+    : '未检测到进程'
+}
+
 export function processAvailable(report, card) {
   return card.kind === 'NPU' ? report?.ascend?.[card.deviceID] : report?.nvidia
 }

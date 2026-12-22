@@ -4,7 +4,7 @@ import { newest, byName } from './refresh'
 import { SaveTemplate, placements, priorityNames } from './Dispatch'
 import { diagnosticPath } from '../operations/model'
 import { status, duration, estimate } from './insights'
-import { assignmentID, processAvailable } from './data'
+import { assignmentID, processAvailable, processLabel } from './data'
 import { useData } from './aiData'
 import {
   available,
@@ -498,7 +498,7 @@ function Inventory({ nodes, cluster, base, time }) {
         <thead>
           <tr>
             {[
-              '设备 / UUID',
+              '设备 / SN 或 UUID',
               '节点',
               '资源池',
               '型号',
@@ -522,11 +522,18 @@ function Inventory({ nodes, cluster, base, time }) {
                 reports.cluster === cluster && reports.time === time && id
                   ? reports.items[n.name]
                   : null
-              const owners = report?.kubelet
-                ? (report.allocations || []).filter(
-                    a => (a.deviceID || a.uuid) === id
-                  )
-                : []
+              const loading =
+                id &&
+                (report === undefined ||
+                  reports.cluster !== cluster ||
+                  reports.time !== time)
+              const info = report?.npu?.[id]
+              const owners =
+                !info?.conflict && (report?.kubelet || info?.verified)
+                  ? (report.allocations || []).filter(
+                      a => (a.deviceID || a.uuid) === id
+                    )
+                  : []
               const processes = processAvailable(report, c)
                 ? (report.processes || []).filter(
                     a => (a.deviceID || a.uuid) === id
@@ -542,7 +549,15 @@ function Inventory({ nodes, cluster, base, time }) {
                     >
                       {c.name}
                     </Link>
-                    <small>{id || c.uuid}</small>
+                    <small>
+                      {c.kind === 'NPU'
+                        ? loading
+                          ? '正在读取 SN…'
+                          : info?.serial
+                          ? `SN ${info.serial}`
+                          : `本地编号 ${id || '—'}`
+                        : id || c.uuid}
+                    </small>
                   </td>
                   <td>
                     {n.name}
@@ -559,12 +574,25 @@ function Inventory({ nodes, cluster, base, time }) {
                       : '—'}
                   </td>
                   <td>
-                    {owners.length
+                    {loading
+                      ? '正在核对归属…'
+                      : id && !report
+                      ? '归属读取失败，请刷新重试'
+                      : info?.conflict
+                      ? '归属冲突，待确认'
+                      : owners.length
                       ? '已分配'
                       : report?.kubelet &&
                         !(c.kind === 'NPU' && report.ascendConflict)
                       ? '未匹配运行容器'
                       : '单卡归属待确认'}
+                    {c.kind === 'NPU' && (
+                      <small>
+                        {processAvailable(report, c)
+                          ? `${processes.length} 个进程`
+                          : processLabel(c)}
+                      </small>
+                    )}
                     {resource && (
                       <small>
                         节点已分配 {resource.allocated} / {resource.allocatable}
@@ -592,7 +620,9 @@ function Inventory({ nodes, cluster, base, time }) {
                           : '进程归属待确认'}
                       </small>
                     ))}
-                    {!owners.length && !processes.length && '—'}
+                    {!owners.length &&
+                      !processes.length &&
+                      (loading ? '加载中…' : '—')}
                   </td>
                 </tr>
               )

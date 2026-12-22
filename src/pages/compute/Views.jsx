@@ -16,13 +16,14 @@ import { formatGiB } from '../clusters/containers/Nodes/accelerators'
 import { call, endpoint } from './schedule'
 import {
   activity,
+  liveActivity,
   allocatedZeros,
   byKind,
   distribution,
   historyPoints,
   metrics,
 } from './dashboard'
-import { totals, readDevices, trend } from './data'
+import { totals, readDevices, trend, assignmentID, processLabel } from './data'
 import Assignments from './Assignments'
 import styles from './index.scss'
 
@@ -65,37 +66,61 @@ const charts = [
   ['temperature', '最高温度', ' °C', '#c87515'],
   ['power', '总功耗', ' W', '#7959bc'],
 ]
-const steps = { 1: 30, 6: 60, 24: 180, 168: 900 }
-const period = hours => (hours === 168 ? '7 天' : `${hours} 小时`)
+const steps = { 0.5: 30, 1: 30, 6: 60, 24: 180, 168: 900 }
+const period = hours =>
+  hours === 0.5 ? '30 分钟' : hours === 168 ? '7 天' : `${hours} 小时`
 const utilization = v =>
   v == null ? '—' : v > 0 && v < 0.01 ? '<0.01%' : `${Number(v.toFixed(2))}%`
-function useOverviewHistory(cluster, time, kind, hours, list) {
+function useOverviewHistory(cluster, time, kind, hours, list, ranges) {
   const [result, setResult] = useState({})
   useEffect(() => {
     if (!kind) return undefined
     let active = true
     const scope = { cluster, kind, hours }
-    const end = Math.floor(time.getTime() / 1000)
     const step = steps[hours]
+    const now = Math.floor(time.getTime() / 1000)
+    const key = [cluster, kind, hours].join('/')
+    const cached = ranges.get(key)
+    const reuse =
+      cached &&
+      now >= cached.end &&
+      now - cached.end < 30 &&
+      Date.now() - cached.created < 30000
+    const end = reuse ? cached.end : now
     // Use (start, end] so adjacent windows do not share a sample.
     const start = end - hours * 3600 + step
     const failed = () => {
       if (active) setResult({ ...scope, error: true })
     }
-    request
-      .get(
-        new NodeMonitoring({ cluster }).getApi(),
-        {
-          view: 'devices',
-          start,
-          end,
-          step: `${step}s`,
-          metrics_filter: `^device_${kind.toLowerCase()}_(utilization|memory_used_bytes|memory_total_bytes|temperature|power_watts)$`,
-        },
-        {},
-        () => null
-      )
+    const query = reuse
+      ? cached.query
+      : request.get(
+          new NodeMonitoring({ cluster }).getApi(),
+          {
+            view: 'devices',
+            start,
+            end,
+            step: `${step}s`,
+            metrics_filter: `^device_${kind.toLowerCase()}_(utilization|memory_used_bytes|memory_total_bytes|temperature|power_watts)$`,
+          },
+          {},
+          () => null
+        )
+    if (!reuse) {
+      if (ranges.size >= 3) ranges.delete(ranges.keys().next().value)
+      ranges.set(key, { end, created: Date.now(), query })
+    }
+    const discard = () => {
+      if (ranges.get(key)?.query === query) ranges.delete(key)
+    }
+    query
       .then(async response => {
+        if (
+          !response ||
+          !response.results?.length ||
+          response.results.some(r => r.error)
+        )
+          discard()
         if (!active) return
         if (!response) return failed()
         const cards = readDevices(response, true).filter(c => c.kind === kind)
@@ -110,6 +135,7 @@ function useOverviewHistory(cluster, time, kind, hours, list) {
         }
         setResult({ ...snapshot, idle: pending.length ? null : summary.idle })
         if (!pending.length) return
+        const confirmed = [...summary.idleCards]
         let idle = summary.idle
         let missing = false
         async function worker() {
@@ -121,20 +147,41 @@ function useOverviewHistory(cluster, time, kind, hours, list) {
             ).catch(() => null)
             const count = allocatedZeros(ids, report)
             if (count == null) missing = true
-            else idle += count
+            else {
+              idle += count
+              const assigned = new Set(
+                (report.allocations || []).map(a => a.deviceID || a.uuid)
+              )
+              const n = list.find(item => item.name === node)
+              confirmed.push(
+                ...n.cards.filter(
+                  c =>
+                    ids.includes(assignmentID(c)) &&
+                    assigned.has(assignmentID(c))
+                )
+              )
+            }
           }
         }
         await Promise.all(
           Array.from({ length: Math.min(3, pending.length) }, worker)
         )
         if (active)
-          setResult({ ...snapshot, idle: missing ? null : idle, missing })
+          setResult({
+            ...snapshot,
+            idle: missing ? null : idle,
+            missing,
+            confirmed,
+          })
       })
-      .catch(failed)
+      .catch(() => {
+        discard()
+        failed()
+      })
     return () => {
       active = false
     }
-  }, [hours, cluster, time, kind, list])
+  }, [hours, cluster, time, kind, list, ranges])
   return result.cluster === cluster &&
     result.hours === hours &&
     result.kind === kind
@@ -302,7 +349,7 @@ function Breakdown({ nodes, base }) {
   )
 }
 
-export function Overview({ nodes, base, cluster, time }) {
+export function Overview({ nodes, base, cluster, time, ranges }) {
   const [selected, setSelected] = useState('GPU')
   const [hours, setHours] = useState(1)
   const sets = useMemo(
@@ -313,7 +360,7 @@ export function Overview({ nodes, base, cluster, time }) {
     [nodes]
   )
   const { kind, list } = sets.find(s => s.kind === selected) || sets[0] || {}
-  const result = useOverviewHistory(cluster, time, kind, hours, list)
+  const result = useOverviewHistory(cluster, time, kind, hours, list, ranges)
   const { summary } = result
   if (!sets.length) return <section>暂无加速卡资源或监控数据</section>
   const cards = list.flatMap(n => n.cards)
@@ -321,6 +368,10 @@ export function Overview({ nodes, base, cluster, time }) {
   const { allocated, capacity, remaining } = totals(whole)
   const expected = list.reduce((v, n) => v + n.expected, 0)
   const m = metrics(cards, expected)
+  const live = liveActivity(cards)
+  const idleCards = [
+    ...(result.confirmed || summary?.idleCards || []),
+  ].sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }))
   const estimates = list
     .filter(n => n.resources.some(r => !r.partitioned))
     .map(estimate)
@@ -353,7 +404,7 @@ export function Overview({ nodes, base, cluster, time }) {
     ],
     ['剩余整卡', whole.length ? remaining : '—', '未被 Pod 申请'],
     [
-      '平均利用率',
+      '历史平均利用率',
       utilization(summary?.mean),
       summary?.mean == null
         ? coverage
@@ -361,7 +412,7 @@ export function Overview({ nodes, base, cluster, time }) {
       `实时 ${utilization(m.utilization)} · 采集 ${m.samples} / ${expected} 卡`,
     ],
     [
-      '活跃卡数',
+      '时段活跃卡数',
       summary?.covered ? summary.active : '—',
       '时段内出现计算活动',
       coverage,
@@ -375,7 +426,7 @@ export function Overview({ nodes, base, cluster, time }) {
     [
       '已分配空闲卡数',
       summary?.complete && whole.length ? result.idle ?? '—' : '—',
-      '当前已分配且采样全为零',
+      `当前已分配 · 近 ${period(hours)} 采样均为零`,
       result.missing
         ? '缺少可核对的单卡分配'
         : summary?.complete
@@ -390,6 +441,24 @@ export function Overview({ nodes, base, cluster, time }) {
         : '暂无显存数据',
     ],
   ]
+  if (kind === 'NPU') {
+    stats.splice(
+      5,
+      0,
+      [
+        '实时活跃率',
+        percent(live.rate),
+        `${live.running} / ${live.measured} 张有效采样卡有计算活动`,
+        `实时平均利用率 ${utilization(m.utilization)}`,
+      ],
+      [
+        '检测到进程的卡',
+        live.reported ? live.processes : '—',
+        live.reported ? `未检测到进程 ${live.without} 卡` : '暂无进程计数',
+        `进程采集 ${live.reported} / ${expected} 卡`,
+      ]
+    )
+  }
   return (
     <div className={styles.dashboard}>
       <div className={styles.switcher}>
@@ -409,14 +478,14 @@ export function Overview({ nodes, base, cluster, time }) {
           value={hours}
           onChange={e => setHours(Number(e.target.value))}
         >
-          {[1, 6, 24, 168].map(h => (
+          {[0.5, 1, 6, 24, 168].map(h => (
             <option key={h} value={h}>
               近 {period(h)}
             </option>
           ))}
         </select>
       </div>
-      <div className={styles.stats}>
+      <div className={styles.stats} data-kind={kind}>
         {stats.map(([title, value, detail, extra]) => (
           <section key={title}>
             {title}
@@ -436,6 +505,28 @@ export function Overview({ nodes, base, cluster, time }) {
         剩余整卡包含未入池节点。池内可调度估算排除暂停、隔离、未就绪、需容忍污点及共享设备，显存占用仅作提示。实际调度还受项目配额、单
         Pod 限额和亲和性影响。
       </div>
+      {idleCards.length > 0 && (
+        <details className={styles.idleCards}>
+          <summary>查看已分配的疑似空闲设备（{idleCards.length}）</summary>
+          <small>
+            以当前分配和近 {period(hours)}{' '}
+            的计算采样为准。采样间隔内可能有短任务，无法证明持续占用或可释放。
+          </small>
+          <div>
+            {idleCards.map(c => (
+              <Link
+                key={c.id}
+                to={`${base}/devices?node=${encodeURIComponent(
+                  c.node
+                )}&device=${encodeURIComponent(c.id)}`}
+              >
+                {c.node} / {c.name}
+                {c.kind === 'NPU' ? ` · ${processLabel(c)}` : ''} →
+              </Link>
+            ))}
+          </div>
+        </details>
+      )}
       <Breakdown nodes={list} base={base} />
       <Trends key={cluster + kind} {...{ hours, result, kind, base }} />
     </div>
@@ -637,7 +728,10 @@ function CardTable({ cards, selected, onSelect }) {
               <small>{c.model}</small>
             </td>
             <td>{c.node}</td>
-            <td>{percent(c.utilization)}</td>
+            <td>
+              {percent(c.utilization)}
+              {c.kind === 'NPU' && <small>{processLabel(c)}</small>}
+            </td>
             <td>
               <Memory cards={[c]} />
             </td>

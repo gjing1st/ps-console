@@ -675,7 +675,41 @@
       font-size: 13px;
     }
   }
+  .idleCards {
+    background: white;
+    padding: 14px 18px;
+    border-radius: 8px;
+    margin: 12px 0;
+    summary,
+    a {
+      cursor: pointer;
+      color: #007653;
+    }
+    div {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+      gap: 8px;
+      max-height: 240px;
+      overflow: auto;
+    }
+    small {
+      margin: 8px 0;
+    }
+    a:hover {
+      text-decoration: underline;
+    }
+  }
   .dashboard .stats {
+    @media (min-width: 1301px) {
+      &[data-kind='NPU'] {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+      }
+    }
+    @media (min-width: 1700px) {
+      &[data-kind='NPU'] {
+        grid-template-columns: repeat(6, minmax(0, 1fr));
+      }
+    }
     display: grid;
     grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 12px;

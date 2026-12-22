@@ -6,6 +6,7 @@ import Compute from './index'
 import Assignments from './Assignments'
 import {
   activity,
+  liveActivity,
   allocatedZeros,
   byKind,
   distribution,
@@ -44,6 +45,34 @@ test('keeps zero utilization, distinct node, MIG and NPU samples and missing val
       memory_total_bytes: [[1, '10']],
     }).map(p => p.memory)
   ).toEqual([20, null])
+})
+
+test('NPU activity excludes missing metrics and counts devices, not processes', () => {
+  const metric = { node: 'node1', id: '0' }
+  const devices = readDevices({
+    results: [
+      sample('device_npu_utilization', metric, '0'),
+      sample('device_npu_process_count', metric, '2'),
+      sample('device_npu_utilization', { ...metric, node: 'node2' }, '34'),
+      sample('device_npu_process_count', { ...metric, node: 'node2' }, '0'),
+      sample('device_npu_temperature', { ...metric, node: 'node3' }, '40'),
+    ],
+  })
+  expect(liveActivity(devices)).toEqual({
+    running: 1,
+    measured: 2,
+    rate: 50,
+    reported: 2,
+    processes: 1,
+    without: 1,
+  })
+  expect(liveActivity([]).rate).toBeNull()
+  const report = {
+    npu: { 'npu-0': { verified: true } },
+    allocations: [{ deviceID: 'npu-0' }],
+  }
+  expect(allocatedZeros(['npu-0'], report)).toBe(1)
+  expect(allocatedZeros(['npu-0', 'npu-1'], report)).toBeNull()
 })
 
 test('matches Ascend assignments by node and device, distinguishing missing process data', async () => {
@@ -92,6 +121,23 @@ test('matches Ascend assignments by node and device, distinguishing missing proc
     await show(3)
     expect(root.textContent).toContain('320 MiB')
     expect(root.textContent).not.toContain('other')
+    report.kubelet = false
+    report.ascend = {}
+    report.processes = []
+    report.npu = { 'npu-0': { serial: 'ABC123', verified: true } }
+    card.process_count = 0
+    await show(4)
+    expect(root.textContent).toContain('SN ABC123')
+    expect(root.textContent).toContain('team / train / main')
+    expect(root.textContent).toContain('未检测到进程')
+    card.process_count = 3
+    await show(5)
+    expect(root.textContent).toContain('3 个进程')
+    report.npu['npu-0'] = { conflict: true }
+    report.allocations = []
+    await show(6)
+    expect(root.textContent).not.toContain('team / train')
+    expect(root.textContent).toContain('冲突')
   } finally {
     unmountComponentAtNode(root)
   }
@@ -266,6 +312,16 @@ test('opens compute overview, nodes and selected card history through the actual
     })
     expect(root.textContent).toContain('平均利用率20%近 6 小时 · 峰值 40%')
     expect(root.textContent).toContain('历史样本不足')
+    const ranges = () =>
+      request.get.mock.calls.filter(([, p]) => p?.start).length
+    const fetched = ranges()
+    await act(async () => {
+      range.value = '1'
+      range.dispatchEvent(new Event('change', { bubbles: true }))
+      await settle()
+    })
+    expect(root.textContent).toContain('平均利用率10%近 1 小时 · 峰值 20%')
+    expect(ranges()).toBe(fetched)
     expect(
       request.get.mock.calls.some(
         ([url, p]) =>

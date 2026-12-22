@@ -1,4 +1,4 @@
-import { totals, assignmentID } from './data'
+import { totals, assignmentID, processCount } from './data'
 
 const fields = [
   'utilization',
@@ -8,6 +8,20 @@ const fields = [
   'memory_total_bytes',
 ]
 const sum = (cards, key) => cards.reduce((v, c) => v + c[key], 0)
+
+export function liveActivity(cards) {
+  const measured = cards.filter(c => Number.isFinite(c.utilization))
+  const running = measured.filter(c => c.utilization > 0).length
+  const counts = cards.map(processCount).filter(Number.isFinite)
+  return {
+    running,
+    measured: measured.length,
+    rate: measured.length ? (100 * running) / measured.length : null,
+    processes: counts.filter(count => count > 0).length,
+    without: counts.filter(count => count === 0).length,
+    reported: counts.length,
+  }
+}
 
 export function metrics(cards, expected = cards.length) {
   const valid = key => cards.filter(c => Number.isFinite(c[key]))
@@ -143,6 +157,7 @@ export function activity(nodes, history, points, start, end, step) {
   let covered = 0
   let idle = 0
   let complete = 0
+  const idleCards = []
   const pending = []
   const expected = (end - start) / step + 1
   nodes.forEach(node => {
@@ -189,15 +204,35 @@ export function activity(nodes, history, points, start, end, step) {
       r.resource === 'huawei.com/npu'
     ) {
       idle += zero.length
+      idleCards.push(...zero)
     } else {
       pending.push({ node: node.name, ids: zero.map(assignmentID) })
     }
   })
-  return { mean, peak, active, low, covered, complete, idle, pending }
+  return {
+    mean,
+    peak,
+    active,
+    low,
+    covered,
+    complete,
+    idle,
+    idleCards,
+    pending,
+  }
 }
 
 export function allocatedZeros(ids, report) {
-  if (!report?.kubelet || report.ascendConflict || ids.some(id => !id))
+  if (
+    !report ||
+    report.ascendConflict ||
+    ids.some(
+      id =>
+        !id ||
+        report.npu?.[id]?.conflict ||
+        (!report.kubelet && !report.npu?.[id]?.verified)
+    )
+  )
     return null
   const assigned = new Set(
     (report.allocations || []).map(a => a.deviceID || a.uuid)

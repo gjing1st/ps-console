@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Icon } from '@kube-design/components'
 import ClusterStore from 'stores/cluster'
@@ -157,6 +157,8 @@ function Center({ clusters, cluster, section, history, location }) {
   const [project, setProject] = useState('')
   const { seconds, choose, tick } = useRefresh(cluster, section)
   const [refresh, setRefresh] = useState(0)
+  // Keep range results local to this cluster. Manual refresh bypasses them.
+  const ranges = useMemo(() => new Map(), [cluster, refresh])
   const prefix = globals.app.isMultiCluster ? `/clusters/${cluster}` : ''
   const ai = `kapis${prefix}/ai.panshu.io/v1alpha1`
   const view = ['instances', 'workspaces'].includes(section)
@@ -390,6 +392,7 @@ function Center({ clusters, cluster, section, history, location }) {
               <>
                 {section === 'overview' && (
                   <Overview
+                    ranges={ranges}
                     cluster={cluster}
                     time={snapshot.time}
                     nodes={nodes}
