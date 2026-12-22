@@ -60,6 +60,8 @@ test('renders the model, deployment, monitoring, chat and accounting pages', asy
     status: {
       observedGeneration: 1,
       phase: 'Ready',
+      updated: 1,
+      available: 1,
       endpoint: 'http://ai-qwen.demo.svc:8000/v1',
     },
     spec: { model: 'qwen', claim: 'models', version: 'v1', replicas: 1 },
@@ -90,6 +92,7 @@ test('renders the model, deployment, monitoring, chat and accounting pages', asy
           <AI
             key={section}
             section={section}
+            base="/compute/default"
             project="demo"
             cluster="default"
             time={1}
@@ -101,6 +104,15 @@ test('renders the model, deployment, monitoring, chat and accounting pages', asy
       await new Promise(r => setTimeout(r, 10))
     })
     expect(root.textContent).toContain(expected)
+    if (section === 'serving') {
+      expect(root.textContent).toContain('已更新 1 · 可用 1')
+      expect(root.textContent).toContain(
+        'http://ai-qwen.demo.svc:8000/v1/chat/completions'
+      )
+      expect(
+        root.querySelector('a[href$="/playground?service=qwen"]')
+      ).toBeTruthy()
+    }
   }
   unmountComponentAtNode(root)
 })

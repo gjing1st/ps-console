@@ -34,11 +34,16 @@ const tabs = {
 }
 
 const groups = [
-  ['资源管理', 'nodes', ['nodes', 'inventory', 'pools', 'quotas']],
-  ['调度管理', 'project', ['tasks', 'queue', 'policies', 'templates']],
-  ['模型服务', 'application', ['models', 'serving', 'inference', 'playground']],
-  ['监控与运维', 'monitor', ['devices', 'health', 'alerts', 'faults']],
-  ['统计分析', 'monitor', ['usage', 'ranking', 'efficiency']],
+  ['我的算力', 'project', ['instances', 'tasks', 'serving', 'playground']],
+  ['AI 资产', 'application', ['workspaces', 'models', 'templates']],
+  ['算力资源', 'nodes', ['nodes', 'inventory', 'pools', 'quotas']],
+  ['调度管理', 'project', ['queue', 'policies']],
+  [
+    '监控运维',
+    'monitor',
+    ['devices', 'inference', 'health', 'alerts', 'faults'],
+  ],
+  ['算力运营', 'monitor', ['usage', 'ranking', 'efficiency']],
 ]
 
 export function ComputeMenu({ cluster, base, section }) {
@@ -143,13 +148,22 @@ export default function Compute({ match, history, location }) {
 
 function Center({ clusters, cluster, section, history, location }) {
   const [project, setProject] = useState('')
-  const interval = ['tasks', 'queue'].includes(section) ? 5 : 30
+  const interval = [
+    'instances',
+    'workspaces',
+    'serving',
+    'tasks',
+    'queue',
+  ].includes(section)
+    ? 5
+    : 30
   const needsCapacity = [
     'overview',
     'nodes',
     'devices',
     'pools',
     'serving',
+    'instances',
     'tasks',
     'inventory',
   ].includes(section)
@@ -188,6 +202,12 @@ function Center({ clusters, cluster, section, history, location }) {
         })
         setError('')
       } catch (err) {
+        if (active && pages[section])
+          setSnapshot(old => ({
+            ...old,
+            time: new Date(),
+            nodes: old?.nodes || [],
+          }))
         if (active)
           setError(
             err?.status === 403 || err?.code === 403
@@ -206,7 +226,7 @@ function Center({ clusters, cluster, section, history, location }) {
       active = false
       clearTimeout(timer)
     }
-  }, [cluster, refresh, interval, needsCapacity])
+  }, [cluster, refresh, interval, needsCapacity, section])
   const nodes = snapshot?.nodes || []
   const nodeFilter = new URLSearchParams(location.search).get('node') || ''
   return (
@@ -236,12 +256,19 @@ function Center({ clusters, cluster, section, history, location }) {
           </button>
         </div>
         {pages[section] ? (
-          <AI
-            key={cluster + section}
-            {...{ cluster, section, base, project, setProject, nodes }}
-            time={snapshot?.time || refresh}
-            reload={() => setRefresh(x => x + 1)}
-          />
+          <>
+            {error && needsCapacity && (
+              <div role="alert" className={styles.warning}>
+                {error} 设备型号和余量可能不完整，请核实后提交。
+              </div>
+            )}
+            <AI
+              key={cluster + section}
+              {...{ cluster, section, base, project, setProject, nodes }}
+              time={snapshot?.time || refresh}
+              reload={() => setRefresh(x => x + 1)}
+            />
+          </>
         ) : section === 'inspection' ? (
           <Inspection cluster={cluster} time={snapshot?.time} nodes={nodes} />
         ) : section === 'quotas' ? (

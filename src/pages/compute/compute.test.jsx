@@ -219,10 +219,10 @@ test('opens compute overview, nodes and selected card history through the actual
     expect(
       root.querySelectorAll('nav button[aria-expanded="true"]')
     ).toHaveLength(0)
-    await toggle('资源管理')
-    await toggle('资源管理')
-    expect(group('资源管理').getAttribute('aria-expanded')).toBe('false')
-    await toggle('资源管理')
+    await toggle('算力资源')
+    await toggle('算力资源')
+    expect(group('算力资源').getAttribute('aria-expanded')).toBe('false')
+    await toggle('算力资源')
     expect(root.textContent).not.toContain('设备排行')
     expect(
       root.querySelectorAll('[aria-label="集群趋势指标"] button')
@@ -241,7 +241,7 @@ test('opens compute overview, nodes and selected card history through the actual
     expect(root.textContent).toContain('python3')
     expect(root.textContent).not.toContain('hidden-process')
     expect(root.textContent).toContain('来源待确认')
-    expect(group('监控与运维').getAttribute('aria-expanded')).toBe('true')
+    expect(group('监控运维').getAttribute('aria-expanded')).toBe('true')
     await follow('设备健康')
     expect(root.textContent).toContain('缺少温度数据')
     expect(root.querySelector('a[href*="/inspection"]')).toBeTruthy()
@@ -257,6 +257,7 @@ test('opens compute overview, nodes and selected card history through the actual
     await toggle('调度管理')
     await follow('调度策略')
     expect(root.textContent).toContain('集中放置')
+    await toggle('AI 资产')
     await follow('任务模板')
     expect(root.textContent).toContain('项目任务模板')
     await act(async () => {
@@ -271,10 +272,11 @@ test('opens compute overview, nodes and selected card history through the actual
     expect(root.querySelector('input[aria-label="任务名称"]').value).toMatch(
       /^t4-/
     )
+    await toggle('调度管理')
     await follow('调度队列')
     expect(root.textContent).toContain('待调度整卡 Pod · 1')
     expect(root.textContent).toContain('queued-job')
-    await toggle('资源管理')
+    await toggle('算力资源')
     await follow('项目配额')
     expect(root.textContent).toContain('research')
     expect(root.textContent).toContain('2 / 4')
@@ -307,7 +309,7 @@ test('opens compute overview, nodes and selected card history through the actual
         b => b.textContent === '加入「训练池」'
       ).disabled
     ).toBe(true)
-    await toggle('调度管理')
+    await toggle('我的算力')
     await follow('算力任务')
     expect(root.textContent).toContain('启动超时')
     expect(root.textContent).toContain('初始化日志')

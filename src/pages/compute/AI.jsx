@@ -10,6 +10,7 @@ import {
 } from 'recharts'
 import { Link } from 'react-router-dom'
 import Chat from './Chat'
+import Studio from './Studio'
 import { fail, useData } from './aiData'
 import { call, core, choices } from './schedule'
 import confirmAction from './confirmAction'
@@ -17,6 +18,8 @@ import { Usage } from './Accounting'
 import styles from './index.scss'
 
 export const pages = {
+  instances: '开发实例',
+  workspaces: '工作空间',
   models: '模型管理',
   serving: '推理服务',
   inference: '服务监控',
@@ -65,14 +68,18 @@ export default function AI({
   if (stats) return <Usage {...{ section, time, api }} />
   const projects = settings.data?.projects || []
   const ns = projects.includes(project) ? project : projects[0]
-  if (!ns || !settings.data?.image)
+  const studio = ['instances', 'workspaces'].includes(section)
+  const images = settings.data?.studioImages || {}
+  if (!ns || (studio ? !Object.keys(images).length : !settings.data?.image))
     return (
       <section>
-        <h2>模型服务</h2>
+        <h2>{pages[section]}</h2>
         <p>
           {settings.error ||
             (!settings.data
               ? '正在读取扩展配置…'
+              : studio
+              ? '请配置 ai_projects，并导入 JupyterLab 或 VS Code Web 扩展镜像。'
               : '请先导入 vLLM 扩展镜像，并在安装配置中设置推理项目和内网镜像地址。')}
         </p>
       </section>
@@ -85,7 +92,7 @@ export default function AI({
           <span>
             项目{' '}
             <select
-              aria-label="推理项目"
+              aria-label={studio ? '开发项目' : '推理项目'}
               value={ns}
               onChange={e => setProject(e.target.value)}
             >
@@ -94,14 +101,23 @@ export default function AI({
               ))}
             </select>
           </span>
-          <small>vLLM · {settings.data.image}</small>
+          <small>
+            {studio ? '开发环境 · 项目共享' : `vLLM · ${settings.data.image}`}
+          </small>
         </h2>
       </section>
-      <Catalog
-        key={ns}
-        {...{ cluster, root, section, base, nodes, time, reload, ns }}
-        api={`${api}/namespaces/${ns}`}
-      />
+      {studio ? (
+        <Studio
+          key={ns}
+          {...{ cluster, root, section, base, nodes, time, reload, ns, images }}
+        />
+      ) : (
+        <Catalog
+          key={ns}
+          {...{ cluster, root, section, base, nodes, time, reload, ns }}
+          api={`${api}/namespaces/${ns}`}
+        />
+      )}
     </div>
   )
 }
@@ -133,10 +149,12 @@ function Catalog({
   const [edit, set] = useState(null)
   const [error, warn] = useState('')
   const [busy, wait] = useState(false)
-  const [selected, choose] = useState('')
+  const [selected, choose] = useState(
+    () => new URLSearchParams(window.location.search).get('service') || ''
+  )
   const isModel = section === 'models'
   const ready = (services.data?.items || []).filter(o => phase(o) === 'Ready')
-  const service = ready.find(o => name(o) === selected) || ready[0]
+  const service = selected ? ready.find(o => name(o) === selected) : ready[0]
   const list = (isModel ? models : services).data?.items || []
   const url = root + (isModel ? '/aimodels' : '/inferenceservices')
   const issue =
@@ -196,12 +214,13 @@ function Catalog({
       <section>
         <h2>
           {pages[section]}
-          {service && (
+          {ready.length > 0 && (
             <select
               aria-label="选择服务"
-              value={name(service)}
+              value={service ? name(service) : ''}
               onChange={e => choose(e.target.value)}
             >
+              {!service && <option value="">所选服务未就绪，请重新选择</option>}
               {ready.map(o => (
                 <option key={name(o)}>{name(o)}</option>
               ))}
@@ -210,7 +229,7 @@ function Catalog({
         </h2>
         {!service ? (
           <p>
-            暂无就绪服务，<Link to={`${base}/serving`}>查看推理服务 →</Link>
+            当前服务未就绪，<Link to={`${base}/serving`}>查看推理服务 →</Link>
           </p>
         ) : section === 'inference' ? (
           <Metrics url={`${api}/metrics/${name(service)}`} time={time} />
@@ -364,6 +383,22 @@ function Catalog({
                 }))
               )}
               {field('cards', '每副本 GPU / 张量并行度', null, 'number', 1, 16)}
+              <div className={styles.wide}>
+                <b>共申请 {spec.cards * spec.replicas} 张 GPU</b>
+                {spec.gpu &&
+                  options
+                    .filter(x => x.model === spec.gpu)
+                    .map(x => (
+                      <small key={x.model} className={styles.note}>
+                        {x.max < spec.cards
+                          ? '单节点余量不足，无法放下单个副本'
+                          : x.free != null &&
+                            x.free < spec.cards * spec.replicas
+                          ? '当前总余量不足，部分副本可能等待调度'
+                          : `单节点最大余量 ${x.max} 卡，实际调度还受配额与节点限制影响`}
+                      </small>
+                    ))}
+              </div>
               {field(
                 'replicas',
                 edit.original?.spec.replicas === 0 ? '启动后副本数' : '副本数',
@@ -387,8 +422,7 @@ function Catalog({
               ])}
               {spec.access === 'Ingress' && field('host', '访问域名')}
               <small className={styles.wide}>
-                共申请 {spec.cards * spec.replicas} 张
-                GPU。资源不足会排队。滚动更新可能短暂中断单副本服务。
+                资源不足时副本将等待调度。滚动更新可能短暂中断单副本服务。
                 {spec.access !== 'ClusterIP' &&
                   '外部访问不自带鉴权，需配置访问控制。'}
               </small>
@@ -478,8 +512,25 @@ function Catalog({
                     </td>
                     <td>
                       {s.ready || 0} / {d.replicas}
+                      <small>
+                        已更新 {s.updated ?? '—'} · 可用 {s.available ?? '—'}
+                      </small>
                     </td>
                     <td>
+                      {phase(o) === 'Ready' ? (
+                        <details>
+                          <summary>调用示例</summary>
+                          <small>集群内 OpenAI 兼容接口</small>
+                          <code
+                            style={{ overflowWrap: 'anywhere' }}
+                          >{`curl http://ai-${id}.${ns}.svc:8000/v1/chat/completions -H 'Content-Type: application/json' -d '${JSON.stringify(
+                            {
+                              model: id,
+                              messages: [{ role: 'user', content: '你好' }],
+                            }
+                          )}'`}</code>
+                        </details>
+                      ) : null}
                       {s.endpoint || '—'}
                       <small>
                         {s.nodePort ? `节点端口 ${s.nodePort}` : d.access}
@@ -496,6 +547,12 @@ function Catalog({
                     {phases[phase(o)] || '同步中'}
                   </b>
                   <small>{s.message}</small>
+                  {!isModel && phase(o) === 'Ready' && (
+                    <div className={styles.actions}>
+                      <Link to={`${base}/playground?service=${id}`}>体验</Link>
+                      <Link to={`${base}/inference?service=${id}`}>监控</Link>
+                    </div>
+                  )}
                 </td>
                 <td>
                   <div className={styles.actions}>
