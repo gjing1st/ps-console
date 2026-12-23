@@ -10,6 +10,8 @@ import {
 } from 'recharts'
 import { Link } from 'react-router-dom'
 import Chat from './Chat'
+import { plans, quickSpec } from './inferencePlan'
+import { profilesFor } from './Catalog'
 import Studio from './Studio'
 import DeviceSelect from './DeviceSelect'
 import { fail, useData } from './aiData'
@@ -21,7 +23,7 @@ import styles from './index.scss'
 export const pages = {
   instances: '开发实例',
   workspaces: '工作空间',
-  models: '模型管理',
+  models: '模型中心',
   serving: '推理服务',
   inference: '服务监控',
   playground: '模型体验',
@@ -54,6 +56,7 @@ const name = o => o.metadata.name
 const modelTitle = o => `${name(o)} · ${o.spec.version}`
 export default function AI({
   provided,
+  launch,
   requestCapacity,
   cluster,
   section,
@@ -85,12 +88,27 @@ export default function AI({
         </p>
       </section>
     )
-  const ready = studio ? Object.keys(images).length > 0 : !!settings.data.image
+  const ready = studio
+    ? Object.keys(images).length > 0 ||
+      profilesFor(settings.data, ns).length > 0 ||
+      section === 'workspaces'
+    : !!settings.data.image
   if (!ns || !ready) {
     const restricted = !ns && settings.data.configured && !settings.data.admin
     const title = studio ? 'AI 开发环境' : '模型推理环境'
     return (
       <section className={styles.welcome}>
+        {studio && projects.length > 1 && (
+          <select
+            aria-label="开发项目"
+            value={ns}
+            onChange={e => setProject(e.target.value)}
+          >
+            {projects.map(x => (
+              <option key={x}>{x}</option>
+            ))}
+          </select>
+        )}
         <h2>{restricted ? '暂无可访问的项目' : `${title}尚未启用`}</h2>
         <p>
           {restricted
@@ -109,7 +127,18 @@ export default function AI({
                     ? '请至少配置一种开发工具。'
                     : '请配置推理运行环境。')}
               </p>
-              <Link to={base + (studio ? '/studioConfig' : '/servingConfig')}>
+              <Link
+                to={
+                  base +
+                  (!ns
+                    ? '/basicConfig'
+                    : !studio
+                    ? '/servingConfig'
+                    : settings.data.runtimes?.some(r => r.tool !== 'vllm')
+                    ? '/studioConfig'
+                    : '/runtimes')
+                }
+              >
                 前往配置 →
               </Link>
             </>
@@ -144,12 +173,16 @@ export default function AI({
       {studio ? (
         <Studio
           defaults={settings.data}
+          launch={launch}
           requestCapacity={requestCapacity}
           key={ns}
           {...{ cluster, root, section, base, nodes, time, reload, ns, images }}
         />
       ) : (
         <Catalog
+          engine={settings.data.runtimes?.find(
+            x => x.tool === 'vllm' && x.image === settings.data.image
+          )}
           requestCapacity={requestCapacity}
           key={ns}
           {...{ cluster, root, section, base, nodes, time, reload, ns }}
@@ -161,6 +194,7 @@ export default function AI({
 }
 
 function Catalog({
+  engine,
   requestCapacity,
   root,
   section,
@@ -187,10 +221,20 @@ function Catalog({
     time
   )
   const [edit, set] = useState(null)
+  const [target, pick] = useState(
+    () => new URLSearchParams(window.location.search).get('model') || ''
+  )
+  const [submitted, mark] = useState('')
+  const readyModels = (models.data?.items || []).filter(
+    o => phase(o) === 'Ready'
+  )
+  const selectedModel = target
+    ? readyModels.find(m => name(m) === target)
+    : readyModels[0]
   useEffect(() => {
     if (section === 'serving' && requestCapacity)
-      requestCapacity(edit ? section : '')
-  }, [!!edit, section, requestCapacity])
+      requestCapacity(edit || selectedModel ? section : '')
+  }, [!!edit, !!selectedModel, section, requestCapacity])
   const [error, warn] = useState('')
   const [busy, wait] = useState(false)
   const [selected, choose] = useState(
@@ -203,7 +247,7 @@ function Catalog({
   const url = root + (isModel ? '/aimodels' : '/inferenceservices')
   const issue =
     error || models.error || services.error || pvc.error || pools.error
-  async function act(o, spec, remove = false) {
+  async function act(o, spec, remove = false, newID = edit?.id) {
     if (busy) return
     warn('')
     if (
@@ -237,12 +281,14 @@ function Catalog({
           apiVersion: 'compute.panshu.io/v1alpha1',
           kind: isModel ? 'AIModel' : 'InferenceService',
           metadata: {
-            name: edit.id,
+            name: newID,
             namespace: ns,
             annotations: { 'kubesphere.io/creator': globals.user?.username },
           },
           spec,
         })
+      if (!o) mark(newID)
+      else if (remove && name(o) === submitted) mark('')
       set(null)
       reload()
     } catch (e) {
@@ -287,6 +333,20 @@ function Catalog({
       </section>
     )
   const spec = edit?.spec || {}
+  const candidates =
+    selectedModel && section === 'serving'
+      ? plans(nodes || [], pools.data?.items || [], selectedModel, engine)
+      : []
+  const choice = candidates.find(p => p.nodes.length && !p.issues.length)
+  const serviceID = selectedModel
+    ? `${name(selectedModel).slice(0, 36)}-api`
+    : ''
+  const existing = list.find(o => name(o) === serviceID)
+  const claims = (pvc.data?.items || []).filter(
+    v => v.status?.phase === 'Bound' || v.status?.phase === 'Pending'
+  )
+  const last = list.find(o => name(o) === submitted)
+  const progress = last && phase(last)
   function field(k, label, options, type = 'text', min, max) {
     return (
       <label>
@@ -349,11 +409,126 @@ function Catalog({
         {pages[section]} · {list.length}
         <button
           className={styles.primary}
-          onClick={() => set({ id: '', spec: isModel ? {} : initial })}
+          onClick={() =>
+            set({
+              id: '',
+              spec: isModel
+                ? {
+                    version: 'v1',
+                    claim: claims.length === 1 ? name(claims[0]) : '',
+                  }
+                : {
+                    ...initial,
+                    model: selectedModel ? name(selectedModel) : '',
+                  },
+            })
+          }
         >
-          {isModel ? '＋ 注册模型' : '＋ 部署服务'}
+          {isModel ? '＋ 导入模型' : '自定义部署'}
         </button>
       </h2>
+      {submitted && (
+        <div role="status" className={styles.guide}>
+          <b>
+            {submitted} · {phases[progress] || '提交成功，正在同步'}
+          </b>
+          {last?.status?.message ||
+            (progress === 'Ready'
+              ? '已就绪'
+              : isModel
+              ? '正在检查目录及权重文件'
+              : '正在创建副本、调度和加载模型')}
+          <button onClick={reload}>刷新进度</button>
+        </div>
+      )}
+      {isModel && (
+        <p>
+          从项目存储导入已有模型，不上传或复制权重。校验完成后可一键部署。
+          {pvc.data &&
+            !claims.length &&
+            '当前项目没有可用存储卷，请先将模型目录绑定为本项目的 PVC。'}
+        </p>
+      )}
+      {!isModel && !edit && (
+        <div className={styles.guide}>
+          <b>快速部署</b>
+          {selectedModel?.status.localNode && (
+            <small>
+              本地模型卷仅限 {selectedModel.status.localNode}
+              ，跨节点部署请导入共享存储。
+            </small>
+          )}
+          {!readyModels.length ? (
+            <Link to={`${base}/models`}>请先导入并校验模型 →</Link>
+          ) : (
+            <>
+              <select
+                aria-label="快速部署模型"
+                value={selectedModel ? name(selectedModel) : ''}
+                onChange={e => pick(e.target.value)}
+              >
+                {!selectedModel && (
+                  <option value="" disabled>
+                    请选择就绪模型
+                  </option>
+                )}
+                {readyModels.map(m => (
+                  <option key={name(m)} value={name(m)}>
+                    {modelTitle(m)}
+                  </option>
+                ))}
+              </select>
+              {selectedModel &&
+                (existing ? (
+                  <span>
+                    同名服务 {serviceID} 已存在，请查看下方列表或自定义部署。
+                  </span>
+                ) : (
+                  <>
+                    {choice ? (
+                      <span>
+                        推荐 {choice.title} · {choice.gpu} × {choice.cards} ·
+                        候选节点 {choice.nodes.join('、')} · 服务 {serviceID}
+                      </span>
+                    ) : (
+                      <span className={styles.note}>
+                        {!pools.data
+                          ? '正在核对资源池'
+                          : !nodes?.length
+                          ? '未取得节点容量，请刷新或核对权限'
+                          : candidates
+                              .map(c => c.issues.join('；'))
+                              .join('；') ||
+                            '没有可用的授权资源池，请检查项目与节点归属'}
+                      </span>
+                    )}
+                    <button
+                      className={styles.primary}
+                      disabled={busy || !choice || submitted === serviceID}
+                      onClick={() =>
+                        act(
+                          null,
+                          quickSpec(choice, name(selectedModel)),
+                          false,
+                          serviceID
+                        )
+                      }
+                    >
+                      一键部署
+                    </button>
+                    <small>
+                      单副本 · 4096 上下文 · 仅集群内访问。按权重不超过显存的
+                      70% 估算卡数，实际依赖模型并行支持、配额和调度结果。
+                    </small>
+                    {selectedModel.status.chatTemplate === false && (
+                      <small>未发现常见对话模板，请先核对分词器配置。</small>
+                    )}
+                  </>
+                ))}
+            </>
+          )}
+        </div>
+      )}
       {issue && (
         <div role="alert" className={styles.warning}>
           {issue}
@@ -392,13 +567,22 @@ function Catalog({
           {isModel ? (
             <>
               {field('version', '模型版本')}
-              {field('claim', '存储卷 PVC', (pvc.data?.items || []).map(name))}
+              {field(
+                'claim',
+                '模型所在存储卷',
+                claims.map(v => ({
+                  id: name(v),
+                  label: `${name(v)} · ${v.spec.storageClassName ||
+                    '静态卷'} · ${v.status.phase}`,
+                }))
+              )}
               {field('directory', '相对目录（留空扫描卷根目录）')}
               {field('parameters', '参数量（如 32B）')}
               {field('precision', '权重精度（如 FP16）')}
               {field('sha256', '预期目录 SHA-256（选填）')}
               <small className={styles.wide}>
-                本地目录和 NFS 请先绑定 PVC。每个版本单独登记，扫描
+                例如权重位于卷内 models/qwen/config.json，填写
+                models/qwen。每个版本单独登记，扫描
                 config.json、权重分片并计算目录摘要。模型使用期间请勿修改文件。
               </small>
             </>
@@ -476,7 +660,7 @@ function Catalog({
           )}
           <div className={styles.actions}>
             <button disabled={busy} className={styles.primary}>
-              保存
+              {isModel && !edit.original ? '导入并校验' : '保存'}
             </button>
             <button type="button" onClick={() => set(null)}>
               取消
@@ -530,6 +714,7 @@ function Catalog({
                   <>
                     <td>
                       {d.claim}/{d.directory}
+                      {s.localNode && <small>本地卷 · {s.localNode}</small>}
                     </td>
                     <td>
                       {d.precision || '—'} / {d.parameters || '—'}
@@ -540,6 +725,14 @@ function Catalog({
                             s.files
                           } 个文件`
                         : '—'}
+                      {s.weightBytes > 0 && (
+                        <small>
+                          权重 {(s.weightBytes / 2 ** 30).toFixed(2)} GiB ·{' '}
+                          {s.chatTemplate
+                            ? '检测到对话模板'
+                            : '未发现常见对话模板'}
+                        </small>
+                      )}
                       {s.digest && (
                         <details>
                           <summary>SHA-256</summary>
@@ -592,7 +785,22 @@ function Catalog({
                   >
                     {phases[phase(o)] || '同步中'}
                   </b>
-                  <small>{s.message}</small>
+                  <small>
+                    {['ImagePullBackOff', 'ErrImagePull'].includes(s.message)
+                      ? '无法拉取扫描镜像，请检查项目拉取凭据或在目标节点预载镜像。'
+                      : s.message}
+                  </small>
+                  {isModel && phase(o) === 'Ready' && (
+                    <Link
+                      to={{
+                        pathname: `${base}/serving`,
+                        search: `?model=${id}`,
+                        state: { project: ns },
+                      }}
+                    >
+                      部署此模型 →
+                    </Link>
+                  )}
                   {!isModel && phase(o) === 'Ready' && (
                     <div className={styles.actions}>
                       <Link to={`${base}/playground?service=${id}`}>体验</Link>
@@ -669,8 +877,8 @@ function Catalog({
       {!list.length && (
         <p>
           {isModel
-            ? '暂无模型，请选择已有 PVC 注册模型。'
-            : '暂无服务，请先注册并校验模型。'}
+            ? '暂无模型，请点击「导入模型」选择项目存储卷。'
+            : '暂无服务。模型校验通过后，选择快速部署或自定义部署。'}
         </p>
       )}
     </section>

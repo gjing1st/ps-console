@@ -26,6 +26,35 @@ export function attachCapacity(nodes, report) {
   })
 }
 
+export function capacityBreakdown(resources) {
+  const rows = resources.filter(r => !r.partitioned).map(r => r.capacityInfo)
+  if (
+    !rows.length ||
+    rows.some(
+      r => !r || !Number.isFinite(r.remaining) || !Number.isFinite(r.eligible)
+    )
+  )
+    return null
+  let unpooled = 0
+  let restricted = 0
+  let eligible = 0
+  let single = 0
+  for (const row of rows) {
+    if (!row.pool) {
+      unpooled += row.remaining
+    } else {
+      restricted += row.remaining - row.eligible
+      eligible += row.eligible
+      if (row.eligible > 0)
+        single =
+          single == null || !Number.isFinite(row.singlePodMax)
+            ? null
+            : Math.max(single, row.singlePodMax)
+    }
+  }
+  return { unpooled, restricted, eligible, single }
+}
+
 export function estimate(n) {
   const rs = n.resources.filter(r => !r.partitioned)
   if (!rs.length || rs.some(r => !r.capacityInfo))

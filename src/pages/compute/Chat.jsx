@@ -20,6 +20,16 @@ export async function stream(reader, onChunk) {
 }
 
 export default function Chat({ url, service }) {
+  const [copy, feedback] = useState('复制调用命令')
+  const endpoint = `http://ai-${service.metadata.name}.${service.metadata.namespace}.svc:8000/v1/chat/completions`
+  const command = `curl -sS '${endpoint}' -H 'Content-Type: application/json' -d '${JSON.stringify(
+    {
+      model: service.metadata.name,
+      messages: [{ role: 'user', content: '你好' }],
+      max_tokens: 128,
+      stream: false,
+    }
+  )}'`
   const [history, set] = useState([])
   const [text, input] = useState('')
   const [temp, temperature] = useState(0.7)
@@ -113,6 +123,15 @@ export default function Chat({ url, service }) {
       </div>
       <small>{stats}</small>
       <form data-editing={busy || !!text} onSubmit={send}>
+        {!history.length && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => input('你好，请用一句话介绍自己。')}
+          >
+            填入测试问题
+          </button>
+        )}
         <textarea
           aria-label="输入问题"
           placeholder="请输入问题"
@@ -166,10 +185,26 @@ export default function Chat({ url, service }) {
           </button>
         </div>
       </form>
-      <details>
-        <summary>OpenAI 兼容 API 示例（集群内）</summary>
-        <pre>{`curl ${service.status.endpoint}/chat/completions -H "Content-Type: application/json" -d '{"model":"${service.metadata.name}","messages":[{"role":"user","content":"你好"}]}'`}</pre>
-      </details>
+      <h3>API 调用 · OpenAI 兼容</h3>
+      <p>
+        模型名 {service.metadata.name} ·
+        在可访问该服务的集群内终端执行。请勿向公网暴露未鉴权的服务。
+      </p>
+      <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+        {command}
+      </pre>
+      <button
+        onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(command)
+            feedback('已复制')
+          } catch {
+            feedback('请手动复制上方命令')
+          }
+        }}
+      >
+        {copy}
+      </button>
     </>
   )
 }

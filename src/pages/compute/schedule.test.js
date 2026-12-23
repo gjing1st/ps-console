@@ -1,6 +1,13 @@
 import { templateFields } from './Dispatch'
 import { signals } from './Health'
-import { choices, wholeResource, workload, modelKey, poolKey } from './schedule'
+import {
+  retryDraft,
+  choices,
+  wholeResource,
+  workload,
+  modelKey,
+  poolKey,
+} from './schedule'
 
 const node = {
   pool: 'a',
@@ -175,4 +182,53 @@ test('pool availability follows capacity even if all telemetry is idle', () => {
   }
   expect(choices([missing], 'a')[0].free).toBeNull()
   expect(choices([missing], 'a')[0].max).toBe(0)
+})
+
+test('editable Job retries preserve supported fields and reject secret references', () => {
+  const [o] = choices([node], 'a')
+  const job = workload(
+    {
+      ...form,
+      env: 'PORT=8080',
+      command: 'train',
+      claim: 'dataset',
+      mount: '/data',
+      priority: 'high',
+    },
+    o
+  )
+  const draft = retryDraft(job)
+  expect(draft).toMatchObject({
+    namespace: 'demo',
+    name: '',
+    option: o.id,
+    claim: 'dataset',
+    command: 'train',
+    env: 'PORT=8080',
+  })
+  expect(workload({ ...draft, name: form.name }, o)).toEqual(job)
+  job.spec.template.spec.containers[0].env = [
+    { name: 'PASSWORD', valueFrom: { secretKeyRef: { name: 'x' } } },
+  ]
+  expect(retryDraft(job)).toBeNull()
+})
+
+test('NPU health does not infer NVIDIA errors and still checks for missing telemetry', () => {
+  const rows = signals([
+    {
+      ...node,
+      ready: true,
+      resources: [{ kind: 'NPU', resource: 'huawei.com/npu', allocatable: 3 }],
+      cards: [
+        { kind: 'NPU', temperature: 42 },
+        { kind: 'NPU', temperature: 87 },
+        { kind: 'NPU' },
+      ],
+    },
+  ])
+  expect(rows.map(r => r.issues)).toEqual([
+    [],
+    ['温度过高 87 °C'],
+    ['缺少温度数据'],
+  ])
 })

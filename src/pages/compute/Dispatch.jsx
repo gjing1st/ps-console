@@ -13,12 +13,15 @@ export const placements = {
   spread: '分散放置',
 }
 export const priorityNames = { high: '高', normal: '普通', low: '低' }
-export function useList(api, time, labelSelector) {
+export function useList(api, time, labelSelector, load) {
   const [result, set] = useState({})
   useEffect(() => {
     if (!api) return undefined
     let active = true
-    call('get', api, labelSelector ? { labelSelector } : {})
+    const query = load
+      ? load()
+      : call('get', api, labelSelector ? { labelSelector } : {})
+    query
       .then(data => {
         if (active) set({ api, items: [...(data.items || [])].sort(byName) })
       })
@@ -29,7 +32,7 @@ export function useList(api, time, labelSelector) {
     return () => {
       active = false
     }
-  }, [api, time, labelSelector])
+  }, [api, time, labelSelector, load])
   return result.api === api ? result : {}
 }
 function Header({ columns }) {
@@ -129,9 +132,9 @@ export function Queue({ cluster, time, base }) {
   )
 }
 
-export function Policies({ cluster, time, refresh }) {
+export function Policies({ cluster, time, refresh, pools }) {
   const api = `${endpoint(cluster)}/pools`
-  const { items, error } = useList(api, time)
+  const { items, error } = useList(api, time, undefined, pools)
   const [msg, notify] = useState('')
   const [busy, set] = useState(false)
   async function change(p, placement) {

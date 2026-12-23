@@ -1,4 +1,10 @@
-import { attachCapacity, estimate, classify, duration } from './insights'
+import {
+  capacityBreakdown,
+  attachCapacity,
+  estimate,
+  classify,
+  duration,
+} from './insights'
 import { readDevices } from './data'
 import { byKind } from './dashboard'
 
@@ -78,4 +84,24 @@ test('require recent samples and matching identity for low utilization', () => {
     )
   ).toEqual([])
   expect(duration(70)).toBe('1 分 10 秒')
+})
+
+test('pool totals and single pod limits respect placement and incomplete data', () => {
+  const row = (pool, remaining, eligible, singlePodMax) => ({
+    capacityInfo: { pool, remaining, eligible, singlePodMax },
+  })
+  const rows = [
+    row('', 3, 0, 0),
+    row('a', 4, 4, 2),
+    row('b', 2, 0, 0),
+    row('b', 1, 1, 1),
+  ]
+  expect(capacityBreakdown(rows)).toEqual({
+    unpooled: 3,
+    restricted: 2,
+    eligible: 5,
+    single: 2,
+  })
+  expect(capacityBreakdown([...rows, {}])).toBeNull()
+  expect(capacityBreakdown([row('a', 4, 4)]).single).toBeNull()
 })

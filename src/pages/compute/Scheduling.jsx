@@ -12,6 +12,7 @@ import {
   choices,
   core,
   dns,
+  retryDraft,
   endpoint,
   managedKey,
   publishService,
@@ -440,13 +441,24 @@ function Pools({ pools, nodes, run, api, busy }) {
 function Inventory({ nodes, cluster, base, time }) {
   const [reports, setReports] = useState({})
   const [page, setPage] = useState(0)
-  const pages = Math.max(1, Math.ceil(nodes.length / 12))
+  const [filter, search] = useState('')
+  const matching = React.useMemo(
+    () =>
+      nodes.filter(n =>
+        [n.name, n.ip, n.poolLabel, n.model]
+          .join(' ')
+          .toLowerCase()
+          .includes(filter.trim().toLowerCase())
+      ),
+    [nodes, filter]
+  )
+  const pages = Math.max(1, Math.ceil(matching.length / 6))
   const current = Math.min(page, pages - 1)
-  const visible = nodes.slice(current * 12, current * 12 + 12)
+  const visible = matching.slice(current * 6, current * 6 + 6)
   useEffect(() => {
     let active = true
-    const queue = nodes
-      .slice(current * 12, current * 12 + 12)
+    const queue = matching
+      .slice(current * 6, current * 6 + 6)
       .filter(n => n.cards.some(assignmentID))
     async function worker() {
       while (active && queue.length) {
@@ -472,12 +484,21 @@ function Inventory({ nodes, cluster, base, time }) {
     return () => {
       active = false
     }
-  }, [cluster, nodes, time, current])
+  }, [cluster, matching, time, current])
 
   return (
     <section>
       <h2>
-        设备管理
+        设备列表 · {matching.length} 台节点
+        <input
+          aria-label="筛选设备节点"
+          value={filter}
+          placeholder="节点、IP、资源池或型号"
+          onChange={e => {
+            search(e.target.value)
+            setPage(0)
+          }}
+        />
         {pages > 1 && (
           <div className={styles.actions}>
             <button disabled={!current} onClick={() => setPage(current - 1)}>
@@ -581,10 +602,14 @@ function Inventory({ nodes, cluster, base, time }) {
                       : info?.conflict
                       ? '归属冲突，待确认'
                       : owners.length
-                      ? '已分配'
+                      ? owners.some(a => a.waiting)
+                        ? '已分配，等待启动'
+                        : '已分配'
                       : report?.kubelet &&
                         !(c.kind === 'NPU' && report.ascendConflict)
-                      ? '未匹配运行容器'
+                      ? processes.length
+                        ? '有进程，无整卡分配记录'
+                        : '无整卡分配记录'
                       : '单卡归属待确认'}
                     {c.kind === 'NPU' && (
                       <small>
@@ -664,6 +689,9 @@ function StartupWarning({ cluster, task, time }) {
 }
 
 function Tasks({
+  limited,
+  admin,
+  projects,
   draft,
   cluster,
   nodes,
@@ -693,22 +721,33 @@ function Tasks({
   )
   const [detail, setDetail] = useState(null)
   const [creating, setCreating] = useState(!!draft)
+  const [source, copyFrom] = useState('')
+  const taskForm = React.useRef(null)
+  function editCopy(item) {
+    const next = retryDraft(item.object)
+    if (!next) return
+    setForm(next)
+    copyFrom(item.name)
+    setCreating(true)
+    requestAnimationFrame(() =>
+      taskForm.current?.scrollIntoView?.({ block: 'center' })
+    )
+  }
   const [managed, setManaged] = useState([])
   const [warning, setWarning] = useState('')
   const set = patch => setForm({ ...form, ...patch })
-  const pool = pools.find(p => p.name === form.pool && p.enabled)
-  const options = pool ? choices(nodes, form.pool) : []
   const [access, setAccess] = useState(null)
   useEffect(() => {
     if (!creating || !dns.test(form.namespace) || form.namespace.length > 63)
       return undefined
     let active = true
+    setAccess(old => (old?.project === form.namespace ? old : null))
     const timer = setTimeout(
       () =>
         call('get', `${endpoint(cluster)}/pools`, { project: form.namespace })
           .then(result => {
             if (active)
-              setAccess({ project: form.namespace, pools: result.items })
+              setAccess({ project: form.namespace, pools: result.items || [] })
           })
           .catch(() => {
             if (active)
@@ -722,6 +761,22 @@ function Tasks({
     }
   }, [cluster, creating, form.namespace, time])
   const allowed = access?.project === form.namespace ? access.pools : []
+  const pool = allowed.find(p => p.name === form.pool && p.enabled)
+  const options = pool ? choices(nodes, form.pool) : []
+  const blocker =
+    !dns.test(form.namespace) || form.namespace.length > 63
+      ? '请先填写有效的项目名称'
+      : access?.project !== form.namespace
+      ? '正在核对项目授权…'
+      : access.error
+      ? '无法核对项目授权，请刷新重试'
+      : !allowed.length
+      ? admin && !limited && !pools.length
+        ? '尚未创建资源池，请先创建资源池并加入整卡节点'
+        : '此项目暂无获授权的资源池，请更换项目或联系管理员'
+      : !allowed.some(p => p.enabled)
+      ? '已授权资源池均暂停接收新任务'
+      : ''
   const chosen = form.node
     ? choices(
         nodes.filter(n => n.hostname === form.node),
@@ -792,6 +847,7 @@ function Tasks({
   }, [cluster, project, time])
   function submit(e) {
     e.preventDefault()
+    if (blocker || !option || limit < form.count) return
     run(async () => {
       if (!dns.test(form.namespace) || form.namespace.length > 63)
         throw new Error('项目名称无效')
@@ -824,6 +880,7 @@ function Tasks({
       )
       setProject(form.namespace)
       setCreating(false)
+      copyFrom('')
       setForm({ ...initial, namespace: form.namespace })
       try {
         await publishService(cluster, form, created)
@@ -839,19 +896,34 @@ function Tasks({
     <>
       <section>
         <h2>
+          <datalist id="compute-projects">
+            {projects.map(ns => (
+              <option key={ns} value={ns} />
+            ))}
+          </datalist>
           {creating ? '创建算力任务' : '整卡任务'}
           <button
             className={styles.primary}
             onClick={() => {
-              set({ namespace: project || form.namespace })
+              if (source) {
+                copyFrom('')
+                setForm({ ...initial, namespace: project || initial.namespace })
+              } else if (!creating && project && form.namespace !== project)
+                setForm({ ...initial, namespace: project })
               setCreating(!creating)
             }}
           >
-            {creating ? '收起表单' : '＋ 创建工作负载'}
+            {creating ? '收起表单' : '＋ 创建算力任务'}
           </button>
         </h2>
         {creating && (
-          <form onSubmit={submit}>
+          <form ref={taskForm} onSubmit={submit}>
+            {source && (
+              <p role="status">
+                从 {source}{' '}
+                复制可编辑参数。请填写新名称，核对资源、环境变量和挂载后提交。原任务保持不变。
+              </p>
+            )}
             <div className={styles.fields}>
               <label>
                 工作负载类型
@@ -871,9 +943,11 @@ function Tasks({
                 </select>
               </label>
               <label>
-                项目（命名空间）
+                项目
                 <input
                   required
+                  list="compute-projects"
+                  readOnly={!!source}
                   aria-label="命名空间"
                   value={form.namespace}
                   onChange={e =>
@@ -886,6 +960,18 @@ function Tasks({
                   }
                 />
               </label>
+            </div>
+            {blocker && (
+              <div className={styles.guide} role="status">
+                {blocker}
+                {admin && <Link to={`${base}/pools`}>管理资源池 →</Link>}
+              </div>
+            )}
+            <fieldset
+              className={styles.fields}
+              hidden={!!blocker}
+              disabled={!!blocker}
+            >
               <label>
                 任务名称
                 <input
@@ -961,6 +1047,14 @@ function Tasks({
                 />
               </label>
               <label className={styles.wide}>
+                {option && form.count > option.max && (
+                  <small className={styles.warning}>
+                    申请 {form.count} 卡，当前单节点最多可用 {option.max} 卡。
+                    {form.queue
+                      ? '提交后可能需要排队。'
+                      : '请减少卡数或允许排队。'}
+                  </small>
+                )}
                 容器镜像
                 <input
                   required
@@ -979,49 +1073,80 @@ function Tasks({
                   onChange={e => set({ command: e.target.value })}
                 />
               </label>
-              <label>
-                任务优先级
-                <select
-                  value={form.priority || 'normal'}
-                  onChange={e => set({ priority: e.target.value })}
-                >
-                  {Object.entries(priorityNames).map(([v, title]) => (
-                    <option key={v} value={v}>
-                      {title}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <small>
-                放置策略 · {placements[pool?.placement || 'balanced']}
-                。高、低优先级需先安装 PanShu PriorityClass，不抢占运行中任务。
-              </small>
-              <Options {...{ form, set, option, nodes }} />
-            </div>
+              {pool && !options.length && (
+                <small role="status">
+                  当前资源池没有匹配的整卡节点，请检查节点状态和型号。
+                </small>
+              )}
+              <details className={styles.advanced}>
+                <summary>高级设置 · 优先级、排队、节点与挂载</summary>
+                <div className={styles.fields}>
+                  <label>
+                    任务优先级
+                    <select
+                      value={form.priority || 'normal'}
+                      onChange={e => set({ priority: e.target.value })}
+                    >
+                      {Object.entries(priorityNames).map(([v, title]) => (
+                        <option key={v} value={v}>
+                          {title}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <small>
+                    放置策略 · {placements[pool?.placement || 'balanced']}
+                    。高、低优先级需先安装 PanShu
+                    PriorityClass，不抢占运行中任务。
+                  </small>
+                  <Options {...{ form, set, option, nodes }} />
+                </div>
+              </details>
+            </fieldset>
+            {!blocker && (
+              <p>
+                将提交到项目 <b>{form.namespace || '未选择'}</b> ·{' '}
+                {pool?.title || form.pool || '未选择资源池'} ·{' '}
+                {option?.model || '未选择型号'} × {form.count}
+              </p>
+            )}
             <div className={styles.actions}>
               <button
-                disabled={busy || !option || limit < form.count}
+                disabled={!!blocker || busy || !option || limit < form.count}
                 className={styles.primary}
               >
                 提交任务
               </button>
-              <button type="button" onClick={() => setCreating(false)}>
+              <button
+                type="button"
+                onClick={() => {
+                  copyFrom('')
+                  setForm({
+                    ...initial,
+                    namespace: project || initial.namespace,
+                  })
+                  setCreating(false)
+                }}
+              >
                 取消
               </button>
               <Link to={`${base}/templates`}>使用已有模板 →</Link>
-              <SaveTemplate {...{ cluster, form, run, busy }} />
-              {option ? (
+              {!blocker && <SaveTemplate {...{ cluster, form, run, busy }} />}
+              {blocker ? null : option ? (
                 `单节点当前最多 ${option.max} 卡 · 此次上限 ${limit} 卡 · ${
                   form.queue ? '资源不足时由 Kubernetes 等待调度' : '单副本'
                 }`
-              ) : (
+              ) : admin ? (
                 <Link to={`${base}/pools`}>管理资源池</Link>
+              ) : (
+                <small>请先选择已授权的资源池和设备型号</small>
               )}
             </div>
           </form>
         )}
         <h2>
-          正在申请或使用整卡的 Pod · {visible.length}
+          {limited ? '授权范围' : '集群范围'} · 正在申请或使用整卡的 Pod ·{' '}
+          {visible.length}
           <input
             type="search"
             placeholder="项目、Pod、节点、资源池或状态"
@@ -1144,15 +1269,17 @@ function Tasks({
         <h2>
           由算力中心创建的工作负载
           <input
+            list="compute-projects"
+            disabled={creating}
             aria-label="查询项目"
-            placeholder="输入项目名称"
+            placeholder="选择或输入项目"
             value={project}
             onChange={e => setProject(e.target.value)}
           />
         </h2>
         {warning && <p>{warning}</p>}
         {!project ? (
-          <p>输入项目名称查看和删除工作负载。提交任务后将自动显示对应项目。</p>
+          <p>选择项目查看和管理工作负载。提交任务后将自动显示对应项目。</p>
         ) : (
           !managed.length && !warning && <p>该项目暂无可见任务</p>
         )}
@@ -1169,6 +1296,11 @@ function Tasks({
             <span>{m.kind}</span>
             <span>{m.finished}</span>
             <WorkloadHistory item={m} {...{ cluster, time }} open={setDetail} />
+            {m.kind === 'Job' && !m.deleting && retryDraft(m.object) && (
+              <button disabled={busy || creating} onClick={() => editCopy(m)}>
+                {m.finished === '失败' ? '修改后重试' : '复制任务'}
+              </button>
+            )}
             <Controls item={m} {...{ cluster, busy, run }} />
             <button
               className={styles.danger}
@@ -1199,6 +1331,9 @@ function Tasks({
 }
 
 export default function Scheduling({
+  admin,
+  projects = [],
+  loadPools,
   draft,
   section,
   cluster,
@@ -1217,7 +1352,13 @@ export default function Scheduling({
   useEffect(() => {
     let active = true
     Promise.all([
-      call('get', `${api}/pools`),
+      section === 'inventory'
+        ? Promise.resolve({ items: [] })
+        : (loadPools ? loadPools() : call('get', `${api}/pools`)).catch(err => {
+            if (section === 'tasks' && err?.status === 403)
+              return { items: [], denied: true }
+            throw err
+          }),
       section !== 'tasks'
         ? Promise.resolve({ items: [] })
         : call('get', `${api}/tasks`).catch(err => {
@@ -1231,7 +1372,7 @@ export default function Scheduling({
           setData({
             pools: [...(p.items || [])].sort(byName),
             tasks: [...(t.items || [])].sort(newest),
-            limited: t.denied,
+            limited: t.denied || p.denied,
           })
       })
       .catch(err => {
@@ -1247,7 +1388,7 @@ export default function Scheduling({
     return () => {
       active = false
     }
-  }, [api, section, time])
+  }, [api, section, time, loadPools])
   async function run(fn, message) {
     if (busy) return
     setBusy(true)
@@ -1282,13 +1423,15 @@ export default function Scheduling({
       )}
       {data?.limited && (
         <div className={styles.warning}>
-          无权查看集群所有任务，可在下方按项目查看授权的工作负载。
+          集群任务或资源池的查看权限受限，可按项目查看已授权的工作负载。
         </div>
       )}
       {data && (
         <View
           {...{
             ...data,
+            admin,
+            projects,
             draft,
             cluster,
             nodes,

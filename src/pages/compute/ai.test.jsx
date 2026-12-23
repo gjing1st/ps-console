@@ -1,6 +1,6 @@
 import React from 'react'
 import { render, unmountComponentAtNode } from 'react-dom'
-import { act } from 'react-dom/test-utils'
+import { act, Simulate } from 'react-dom/test-utils'
 import { MemoryRouter } from 'react-router-dom'
 import { TextDecoder, TextEncoder } from 'util'
 import AI from './AI'
@@ -78,8 +78,8 @@ test('renders the model, deployment, monitoring, chat and accounting pages', asy
     }),
   }
   for (const [section, expected] of Object.entries({
-    models: '注册模型',
-    serving: '部署服务',
+    models: '导入模型',
+    serving: '自定义部署',
     inference: '45 Token/s',
     playground: 'OpenAI',
     usage: '分配与使用',
@@ -114,5 +114,79 @@ test('renders the model, deployment, monitoring, chat and accounting pages', asy
       ).toBeTruthy()
     }
   }
+  unmountComponentAtNode(root)
+})
+
+test('ready model to single-card deployment submits only on explicit click', async () => {
+  const root = document.createElement('div')
+  const model = {
+    metadata: { name: 'qwen', generation: 1 },
+    status: { phase: 'Ready', observedGeneration: 1, weightBytes: 4 * 2 ** 30 },
+    spec: { version: 'v1' },
+  }
+  const node = {
+    model: '4090',
+    name: 'demo',
+    pool: 'lab',
+    state: '就绪',
+    resources: [
+      {
+        resource: 'nvidia.com/gpu',
+        allocated: 0,
+        kind: 'GPU',
+        allocatable: 1,
+        capacityInfo: { eligible: 1 },
+      },
+    ],
+    cards: [
+      { kind: 'GPU', memory_used_bytes: 0, memory_total_bytes: 24 * 2 ** 30 },
+    ],
+  }
+  global.request = {
+    get: jest.fn(async url => ({
+      items: url.includes('/pools')
+        ? [{ name: 'lab', enabled: true }]
+        : url.endsWith('/aimodels')
+        ? [model]
+        : [],
+    })),
+    post: jest.fn(async () => ({})),
+  }
+  await act(async () => {
+    render(
+      <MemoryRouter>
+        <AI
+          provided={{ data: { projects: ['demo'], image: 'registry/vllm:1' } }}
+          base="/compute/default"
+          nodes={[node]}
+          section="serving"
+          project="demo"
+          cluster="default"
+          time={1}
+          reload={() => {}}
+        />
+      </MemoryRouter>,
+      root
+    )
+  })
+  expect(request.post).not.toHaveBeenCalled()
+  const button = Array.from(root.querySelectorAll('button')).find(
+    el => el.textContent === '一键部署'
+  )
+  expect(button.disabled).toBe(false)
+  await act(async () => {
+    Simulate.click(button)
+  })
+  expect(request.post.mock.calls[0][1]).toMatchObject({
+    kind: 'InferenceService',
+    metadata: { namespace: 'demo', name: 'qwen-api' },
+    spec: {
+      model: 'qwen',
+      access: 'ClusterIP',
+      gpu: '4090',
+      cards: 1,
+      pool: 'lab',
+    },
+  })
   unmountComponentAtNode(root)
 })

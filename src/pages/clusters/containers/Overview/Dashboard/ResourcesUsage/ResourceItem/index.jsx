@@ -23,45 +23,49 @@ import { PieChart } from 'components/Charts'
 
 import { getSuitableUnit, getValueByUnit } from 'utils/monitoring'
 
+import { percentage } from '../../sample'
 import styles from './index.scss'
 
 export default function ResourceItem(props) {
   const title = t(props.name)
-  const unit = getSuitableUnit(props.total, props.unitType) || unit
+  const ratio = percentage(props.used, props.total)
+  const unit =
+    getSuitableUnit(props.total || props.used || 0, props.unitType) || ''
   const used = getValueByUnit(props.used, unit)
-  const total = getValueByUnit(props.total, unit) || used
+  const total = getValueByUnit(props.total, unit)
 
   return (
     <div className={styles.item}>
       <div className={styles.pie}>
-        <PieChart
-          width={48}
-          height={48}
-          data={[
-            {
-              name: 'Used',
-              itemStyle: {
-                fill: '#329dce',
+        {ratio !== null && (
+          <PieChart
+            width={48}
+            height={48}
+            data={[
+              {
+                name: 'Used',
+                itemStyle: {
+                  fill: '#329dce',
+                },
+                value: used,
               },
-              value: used,
-            },
-            {
-              name: 'Left',
-              itemStyle: {
-                fill: '#c7deef',
+              {
+                name: 'Left',
+                itemStyle: {
+                  fill: '#c7deef',
+                },
+                value: Math.max(0, total - used),
               },
-              value: total - used,
-            },
-          ]}
-        />
+            ]}
+          />
+        )}
       </div>
-      <Text
-        title={`${Math.round((used * 100) / total)}%`}
-        description={title}
-      />
+      <Text title={ratio === null ? '—' : `${ratio}%`} description={title} />
       <Text
         title={
-          unit
+          props.used === null
+            ? '—'
+            : unit
             ? used !== 1 && unit === 'core'
               ? `${used} cores`
               : `${used} ${unit}`
@@ -71,7 +75,9 @@ export default function ResourceItem(props) {
       />
       <Text
         title={
-          unit
+          props.total === null
+            ? '—'
+            : unit
             ? total !== 1 && unit === 'core'
               ? `${total} cores`
               : `${total} ${unit}`

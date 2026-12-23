@@ -25,6 +25,7 @@ import { Text } from 'components/Base'
 
 import NodeStore from 'stores/rank/node'
 
+import { percentage } from '../../sample'
 import styles from './index.scss'
 
 const storeParams = {
@@ -82,9 +83,11 @@ export default class NodesTop5 extends Component {
               />
               <Text
                 className={styles.cpu}
-                title={`${Math.round(
-                  (Number(get(node, this.store.sort_metric)) || 0) * 100
-                )}%`}
+                title={
+                  percentage(get(node, this.store.sort_metric)) === null
+                    ? '—'
+                    : `${percentage(get(node, this.store.sort_metric))}%`
+                }
                 description={t(this.store.sort_metric.toUpperCase())}
               />
             </div>

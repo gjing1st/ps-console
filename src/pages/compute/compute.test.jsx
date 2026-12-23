@@ -1,8 +1,8 @@
 import React from 'react'
 import { render, unmountComponentAtNode } from 'react-dom'
-import { act } from 'react-dom/test-utils'
+import { act, Simulate } from 'react-dom/test-utils'
 import { MemoryRouter, Route } from 'react-router-dom'
-import Compute from './index'
+import Compute, { ComputeMenu, shared } from './index'
 import Assignments from './Assignments'
 import {
   activity,
@@ -109,6 +109,10 @@ test('matches Ascend assignments by node and device, distinguishing missing proc
     expect(request.get.mock.calls[0][0]).toMatch(/assignments\/worker$/)
     expect(root.textContent).toContain('team / train / main')
     expect(root.textContent).toContain('归属采集不完整')
+    report.allocations[0].waiting = true
+    await show(1.5)
+    expect(root.textContent).toContain('已分配，等待启动')
+    report.allocations[0].waiting = false
     report.ascend = { 'npu-0': true }
     await show(2)
     expect(root.textContent).toContain('已分配，未发现计算进程')
@@ -164,6 +168,7 @@ test('opens compute overview, nodes and selected card history through the actual
   }
   global.request = {
     get: jest.fn(async (url, params) => {
+      if (url.includes('/settings?')) return { admin: true }
       if (url.includes('resources.kubesphere.io')) return { items: [item] }
       if (params.start) {
         const series = sample('device_gpu_utilization', gpu, '0')
@@ -220,6 +225,8 @@ test('opens compute overview, nodes and selected card history through the actual
             },
           ],
         }
+      if (url.endsWith('/pools') && params.project === 'empty')
+        return { items: [] }
       if (url.endsWith('/pools'))
         return {
           items: ['pool1', 'pool2'].map(name => ({
@@ -302,15 +309,19 @@ test('opens compute overview, nodes and selected card history through the actual
     expect(root.textContent).not.toContain('NPU')
     expect(root.textContent).toContain('GPU 算力趋势')
     expect(root.textContent).not.toContain('待核查节点')
-    expect(root.textContent).toContain('平均利用率10%近 1 小时 · 峰值 20%')
+    expect(root.textContent).toContain('平均利用率 · 10%近 1 小时 · 峰值 20%')
     expect(root.textContent).toContain('实时 25%')
+    expect(root.querySelectorAll('[data-kind="GPU"] > section')).toHaveLength(6)
+    expect(
+      request.get.mock.calls.some(([, params]) => params?.view === 'compute')
+    ).toBe(true)
     const range = root.querySelector('[aria-label="趋势时间范围"]')
     await act(async () => {
       range.value = '6'
       range.dispatchEvent(new Event('change', { bubbles: true }))
       await settle()
     })
-    expect(root.textContent).toContain('平均利用率20%近 6 小时 · 峰值 40%')
+    expect(root.textContent).toContain('平均利用率 · 20%近 6 小时 · 峰值 40%')
     expect(root.textContent).toContain('历史样本不足')
     const ranges = () =>
       request.get.mock.calls.filter(([, p]) => p?.start).length
@@ -320,7 +331,7 @@ test('opens compute overview, nodes and selected card history through the actual
       range.dispatchEvent(new Event('change', { bubbles: true }))
       await settle()
     })
-    expect(root.textContent).toContain('平均利用率10%近 1 小时 · 峰值 20%')
+    expect(root.textContent).toContain('平均利用率 · 10%近 1 小时 · 峰值 20%')
     expect(ranges()).toBe(fetched)
     expect(
       request.get.mock.calls.some(
@@ -360,7 +371,7 @@ test('opens compute overview, nodes and selected card history through the actual
     expect(
       root.querySelectorAll('[aria-label="集群趋势指标"] button')
     ).toHaveLength(4)
-    await follow('设备管理')
+    await follow('设备中心')
     expect(root.textContent).toContain('demo / train / main')
     expect(root.textContent).toContain('python3')
     expect(root.textContent).not.toContain('hidden-process')
@@ -374,7 +385,7 @@ test('opens compute overview, nodes and selected card history through the actual
     expect(root.textContent).toContain('python3')
     expect(root.textContent).not.toContain('hidden-process')
     expect(root.textContent).toContain('来源待确认')
-    expect(group('监控运维').getAttribute('aria-expanded')).toBe('true')
+    expect(group('算力资源').getAttribute('aria-expanded')).toBe('true')
     await follow('设备健康')
     expect(root.textContent).toContain('缺少温度数据')
     expect(root.querySelector('a[href*="/inspection"]')).toBeTruthy()
@@ -383,14 +394,14 @@ test('opens compute overview, nodes and selected card history through the actual
         b => b.textContent === '隔离节点'
       )
     ).toHaveLength(1)
-    await follow('算力告警')
+    await follow('告警与故障')
     expect(root.textContent).toContain('登记故障')
     await follow('故障记录')
     expect(root.textContent).toContain('条未关闭')
-    await toggle('调度管理')
+    await toggle('任务调度')
     await follow('调度策略')
     expect(root.textContent).toContain('集中放置')
-    await toggle('AI 资产')
+    await toggle('任务调度')
     await follow('任务模板')
     expect(root.textContent).toContain('项目任务模板')
     await act(async () => {
@@ -405,12 +416,12 @@ test('opens compute overview, nodes and selected card history through the actual
     expect(root.querySelector('input[aria-label="任务名称"]').value).toMatch(
       /^t4-/
     )
-    await toggle('调度管理')
+    await toggle('任务调度')
     await follow('调度队列')
     expect(root.textContent).toContain('待调度整卡 Pod · 1')
     expect(root.textContent).toContain('queued-job')
     await toggle('算力资源')
-    await follow('项目配额')
+    await follow('资源配额')
     expect(root.textContent).toContain('research')
     expect(root.textContent).toContain('2 / 4')
     const click = async title => {
@@ -442,7 +453,7 @@ test('opens compute overview, nodes and selected card history through the actual
         b => b.textContent === '加入「训练池」'
       ).disabled
     ).toBe(true)
-    await toggle('我的算力')
+    await toggle('任务调度')
     await follow('算力任务')
     expect(root.textContent).toContain('启动超时')
     expect(root.textContent).toContain('初始化日志')
@@ -452,6 +463,24 @@ test('opens compute overview, nodes and selected card history through the actual
     ).toContain('启动 15 分 0 秒')
     expect(root.textContent).toContain('卷挂载失败，挂载路径不是目录')
     expect(root.querySelector('a[href*="pods?pod=ai%2Fstartup"]')).toBeTruthy()
+    await click('＋ 创建算力任务')
+    const chooseProject = async value => {
+      await act(async () => {
+        Simulate.change(root.querySelector('input[aria-label="命名空间"]'), {
+          target: { value },
+        })
+      })
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 330))
+      })
+    }
+    await chooseProject('empty')
+    expect(root.textContent).toContain('此项目暂无获授权的资源池')
+    expect(root.querySelector('fieldset').disabled).toBe(true)
+    await chooseProject('research')
+    expect(root.querySelector('fieldset').disabled).toBe(false)
+    expect(root.querySelector('fieldset details').open).toBe(false)
+    await click('收起表单')
     await click('run1')
     await click('日志')
     expect(root.textContent).toContain('training started')
@@ -652,4 +681,50 @@ test('counts sampled activity and confirms only fully covered, assigned idle car
     peak: null,
     covered: 0,
   })
+})
+
+it('keeps the menu distinct while resolving access, for members and for admins', () => {
+  const root = document.createElement('div')
+  for (const [role, count] of [
+    [undefined, 1],
+    [false, 5],
+    [true, 7],
+  ]) {
+    act(() => {
+      render(
+        <MemoryRouter>
+          <ComputeMenu
+            cluster="default"
+            base="/compute/default"
+            section="overview"
+            admin={role}
+          />
+        </MemoryRouter>,
+        root
+      )
+    })
+    expect(root.querySelector('nav').children).toHaveLength(count)
+    expect(!!root.querySelector('a[href$="/overview"]')).toBe(!!role)
+  }
+  act(() => {
+    unmountComponentAtNode(root)
+  })
+})
+
+it('shares concurrent queries, expires results and retries failed loads', async () => {
+  const cache = new Map()
+  const load = jest
+    .fn()
+    .mockResolvedValueOnce(1)
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce(2)
+  const query = () => shared(cache, 'nodes', load)
+  const first = query()
+  expect(query()).toBe(first)
+  await expect(first).resolves.toBe(1)
+  expect(query()).toBe(first)
+  cache.get('nodes').done -= 31000
+  await expect(query()).rejects.toThrow('offline')
+  await expect(query()).resolves.toBe(2)
+  expect(load).toHaveBeenCalledTimes(3)
 })

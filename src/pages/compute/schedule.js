@@ -285,3 +285,66 @@ export async function publishService(cluster, form, created) {
     })
   }
 }
+
+// Reconstruct only fields supported by the editor. Never replay a live Job object.
+export function retryDraft(job) {
+  const pod = job.spec.template.spec
+  const c = pod.containers?.[0]
+  if (
+    !c ||
+    pod.imagePullSecrets?.length > 1 ||
+    c.ports?.length > 1 ||
+    (pod.serviceAccountName && pod.serviceAccountName !== 'default')
+  )
+    return null
+  const limits = c.resources?.limits || {}
+  const keys = Object.keys(limits).filter(k => k.includes('/'))
+  const pool = pod.nodeSelector?.[poolKey]
+  const model = pod.nodeSelector?.[modelKey]
+  if (
+    !pool ||
+    !model ||
+    keys.length !== 1 ||
+    pod.containers.length !== 1 ||
+    pod.initContainers?.length ||
+    c.envFrom?.length ||
+    c.env?.some(e => e.valueFrom || e.value?.includes('\n')) ||
+    c.args?.some(a => a.includes('\n')) ||
+    (c.command?.length &&
+      (c.command.length !== 3 ||
+        c.command[0] !== '/bin/sh' ||
+        c.command[1] !== '-c')) ||
+    pod.volumes?.some(v => !['data', 'shm'].includes(v.name))
+  )
+    return null
+  const mount = c.volumeMounts?.find(v => v.name === 'data')
+  const key = keys[0]
+  return {
+    kind: 'Job',
+    name: '',
+    namespace: job.metadata.namespace,
+    queue: true,
+    pool,
+    option: `${key}:${model}`,
+    image: c.image,
+    count: Number(limits[key]),
+    command: c.command?.[2] || '',
+    args: c.args?.join('\n') || '',
+    directory: c.workingDir,
+    env: c.env?.map(e => `${e.name}=${e.value || ''}`).join('\n') || '',
+    cpu: limits.cpu,
+    memory: limits.memory,
+    pullPolicy: c.imagePullPolicy,
+    secret: pod.imagePullSecrets?.[0]?.name,
+    node: pod.nodeSelector['kubernetes.io/hostname'],
+    priority: pod.priorityClassName?.replace('panshu-compute-', '') || 'normal',
+    port: c.ports?.[0]?.containerPort,
+    claim: pod.volumes?.find(v => v.name === 'data')?.persistentVolumeClaim
+      ?.claimName,
+    mount: mount?.mountPath,
+    readOnly: mount?.readOnly,
+    shm: pod.volumes?.find(v => v.name === 'shm')?.emptyDir?.sizeLimit,
+    deadline: pod.activeDeadlineSeconds,
+    description: job.metadata.annotations?.['kubernetes.io/description'],
+  }
+}

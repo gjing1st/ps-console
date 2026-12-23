@@ -1,26 +1,46 @@
-@import '~scss/variables';
-
 .wrapper {
-  display: flex;
-}
-
-.chart {
-  width: 372px;
-
-  :global {
-    .recharts-polar-grid-concentric {
-      .recharts-polar-grid-concentric-circle{
-        stroke: $light-color04;
-
-        &:last-child {
-          fill: $light-color02;
-          opacity: .5;
-        }
-      }
-    }
+  overflow-x: auto;
+  table {
+    width: 100%;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+    color: #26374e;
+  }
+  th,
+  td {
+    padding: 14px 12px;
+    text-align: right;
+    border-bottom: 1px solid #edf2f7;
+  }
+  th:first-child {
+    text-align: left;
+  }
+  thead th {
+    background: #f5f8fb;
+    color: #52647a;
   }
 }
-
-.list {
-  flex: 1;
+.rate {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: flex-end;
+  span {
+    height: 6px;
+    width: clamp(40px, 6vw, 104px);
+    background: #e6eef5;
+    border-radius: 4px;
+    overflow: hidden;
+  }
+  i {
+    display: block;
+    height: 100%;
+    background: #00876a;
+  }
+  &[data-status='high'] i {
+    background: #c12d35;
+  }
+  &[data-status='warn'] i {
+    background: #b75b00;
+  }
 }

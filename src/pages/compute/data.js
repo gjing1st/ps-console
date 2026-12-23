@@ -127,6 +127,7 @@ export function computeNodes(items, devices) {
           .join('.'),
         driver: driver[0] ? driver.filter(Boolean).join('.') : null,
         npuDriver: metadata.labels?.['huawei.com/driver.version'],
+        arch: metadata.labels?.['kubernetes.io/arch'],
         hostname: metadata.labels?.['kubernetes.io/hostname'],
         pool: metadata.labels?.['compute.panshu.io/pool'],
         model: metadata.labels?.['compute.panshu.io/model'],

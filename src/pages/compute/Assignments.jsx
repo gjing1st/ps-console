@@ -67,6 +67,8 @@ export default function Assignments({ cluster, card, time, pool }) {
   const unknown = processes.filter(p => !p.owner?.pod).length
   const summary = conflict
     ? '设备归属冲突，待确认'
+    : owners.some(a => a.waiting)
+    ? '已分配，等待启动'
     : info?.verified ||
       (kind === 'NPU' &&
         owners.length &&

@@ -1,5 +1,6 @@
 import React, { useState } from 'react'
 import { saveAs } from 'file-saver'
+import accountingStatus from './accountingStatus'
 import styles from './index.scss'
 import { useData } from './aiData'
 
@@ -169,7 +170,7 @@ export function Usage({ section, api, time }) {
                 ? '正在读取用量…'
                 : filter.trim()
                 ? '暂无匹配的计量样本'
-                : '该时段暂无计量样本，请检查整卡申请量与 Prometheus 计量规则')}
+                : accountingStatus(data?.accounting))}
           </p>
         )}
         <small>

@@ -26,7 +26,6 @@ import { ClusterSummary } from '../../../../operations'
 import Tools from './Tools'
 import ClusterInfo from './ClusterInfo'
 import ClusterNodes from './ClusterNodes'
-import ResourcesUsage from './ResourcesUsage'
 import KubernetesStatus from './KubernetesStatus'
 import ServiceComponents from './ServiceComponents'
 
@@ -60,7 +59,6 @@ export default class Dashboard extends React.Component {
               <ClusterInfo cluster={detail} version={this.cluster.version} />
             )}
             <ServiceComponents cluster={match.params.cluster} />
-            <ResourcesUsage cluster={match.params.cluster} />
             {globals.app.isPlatformAdmin && (
               <Tools cluster={match.params.cluster} />
             )}

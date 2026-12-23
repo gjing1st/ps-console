@@ -26,6 +26,7 @@ import { getDomTitle } from 'utils'
 
 import { getValueByUnit } from 'utils/monitoring'
 
+import { sample } from '../sample'
 import styles from './index.scss'
 
 const MetricTypes = {
@@ -84,7 +85,7 @@ export default class KubernetesStatus extends Component {
     return data.reduce(
       (prev, cur) => ({
         ...prev,
-        [get(cur, 'metric.result')]: get(cur, 'value[1]', 0),
+        [get(cur, 'metric.result')]: sample(get(cur, 'value[1]')),
       }),
       {}
     )
@@ -93,17 +94,15 @@ export default class KubernetesStatus extends Component {
   render() {
     const metrics = this.metrics
 
-    const request_rate = Number(
-      get(metrics, `${MetricTypes.request_rate}.data.result[0].value[1]`, 0)
-    ).toFixed(3)
-    const request_latencies_total = getValueByUnit(
+    const rate = sample(
+      get(metrics, `${MetricTypes.request_rate}.data.result[0].value[1]`)
+    )
+    const latency = sample(
       get(
         metrics,
         `${MetricTypes.request_latencies_total}.data.result[0].value[1]`
-      ),
-      'ms'
+      )
     )
-
     const schedule_attempts_count = this.getSpecificData(
       'schedule_attempts_count'
     )
@@ -115,18 +114,26 @@ export default class KubernetesStatus extends Component {
             <div className={styles.level}>
               <Text
                 title={getDomTitle(
-                  t('VALUE_REQUESTS_SECOND', { value: request_rate })
+                  rate === null
+                    ? '—'
+                    : t('VALUE_REQUESTS_SECOND', { value: rate.toFixed(3) })
                 )}
                 description={t('API_REQUESTS_PER_SECOND')}
               />
               <Text
-                title={getDomTitle(`${request_latencies_total} ms`)}
+                title={getDomTitle(
+                  latency === null ? '—' : `${getValueByUnit(latency, 'ms')} ms`
+                )}
                 description={t('API_REQUEST_LATENCY')}
               />
             </div>
             <div className={styles.level}>
               <Text
-                title={getDomTitle(schedule_attempts_count.scheduled)}
+                title={getDomTitle(
+                  schedule_attempts_count.scheduled == null
+                    ? '—'
+                    : String(schedule_attempts_count.scheduled)
+                )}
                 description={
                   schedule_attempts_count.scheduled === 1
                     ? t('SCHEDULING_OPERATION')
@@ -134,7 +141,11 @@ export default class KubernetesStatus extends Component {
                 }
               />
               <Text
-                title={getDomTitle(schedule_attempts_count.error)}
+                title={getDomTitle(
+                  schedule_attempts_count.error == null
+                    ? '—'
+                    : String(schedule_attempts_count.error)
+                )}
                 description={
                   schedule_attempts_count.error === 1
                     ? t('SCHEDULING_FAILURE')

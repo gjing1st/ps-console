@@ -5,7 +5,8 @@ import confirmAction from '../compute/confirmAction'
 import {
   diagnosticPath,
   errorText,
-  maintain,
+  path,
+  submitMaintenance,
   preview,
   cpu,
   memory,
@@ -23,7 +24,7 @@ export function Maintenance({ cluster, data, initial }) {
   const [node, choose] = useState(initial || '')
   const [query, search] = useState('')
   const [plan, set] = useState(null)
-  const draining = useRef(null)
+
   const [latest, update] = useState({})
   const previewPane = useRef(null)
   const [tick, refresh] = useState(0)
@@ -32,7 +33,7 @@ export function Maintenance({ cluster, data, initial }) {
   const [error, fail] = useState('')
   useEffect(() => {
     let active = true
-    let timer
+
     set(null)
     fail('')
     if (node && previewPane.current?.scrollIntoView)
@@ -46,26 +47,11 @@ export function Maintenance({ cluster, data, initial }) {
             ...prev,
             [node]: { cordoned: p.cordoned, pods: p.pods.length },
           }))
-          const pending = draining.current
-          if (!pending || pending.node !== node) return
-          const left = p.pods.filter(row => pending.ids.has(row.uid)).length
-          if (left && p.cordoned && Date.now() < pending.until) {
-            notify(`驱逐请求已受理，等待 ${left} 个原 Pod 退出…`)
-            timer = setTimeout(() => refresh(v => v + 1), 2000)
-          } else {
-            draining.current = null
-            notify(
-              left
-                ? '仍有原 Pod 未退出，请刷新预览并检查状态。'
-                : `已迁出 ${pending.ids.size} 个原 Pod，请核对其他节点上的新副本是否就绪。`
-            )
-          }
         })
         .catch(e => {
           if (active) fail(errorText(e))
         })
     return () => {
-      clearTimeout(timer)
       active = false
     }
   }, [node, tick, cluster])
@@ -78,26 +64,13 @@ export function Maintenance({ cluster, data, initial }) {
       } 个 Pod。业务可能中断，确认已检查存储、拓扑和剩余容量`,
     }[action]
     if (!(await confirmAction(`${node} · ${msg}？`))) return
-    draining.current = null
+
     lock(true)
     notify('正在复核节点与 Pod 状态…')
     try {
-      const message = await maintain(
-        cluster,
-        plan,
-        action,
-        notify,
-        () => mounted.current
-      )
-      if (mounted.current) {
-        if (action === 'drain')
-          draining.current = {
-            node,
-            ids: new Set(targets.map(row => row.uid)),
-            until: Date.now() + 90000,
-          }
-        notify(message)
-      }
+      await submitMaintenance(cluster, plan, action)
+      if (mounted.current)
+        notify('后台已受理，可离开页面。请在维护记录中确认进度与结果。')
     } catch (e) {
       if (mounted.current) notify(errorText(e))
     } finally {
@@ -176,7 +149,6 @@ export function Maintenance({ cluster, data, initial }) {
                     <button
                       disabled={busy}
                       onClick={() => {
-                        draining.current = null
                         choose(n.name)
                         notify('')
                         refresh(tick + 1)
@@ -199,7 +171,11 @@ export function Maintenance({ cluster, data, initial }) {
               刷新预览
             </button>
           </header>
-          {result && <p role="status">{result}</p>}
+          {result && (
+            <p role="status">
+              {result} <Link to={path(cluster, 'history')}>维护记录 →</Link>
+            </p>
+          )}
           {error && <p role="alert">{error}</p>}
           {!plan && !error && <p>正在核对中断预算和目标节点容量…</p>}
           {plan && (
@@ -216,7 +192,8 @@ export function Maintenance({ cluster, data, initial }) {
               )}
               <p>
                 候选节点按可分配资源、标签和污点估算，实际落点由调度器决定。请先核对外置
-                etcd、存储拓扑、亲和性和业务副本。驱逐期间请勿离开本页，中断后可重新预览或恢复调度。
+                etcd、存储拓扑、亲和性和业务副本。后台按顺序迁移并等待替代副本就绪，15
+                分钟超时后停止。排空后节点仍暂停调度。
               </p>
               {data.items
                 .filter(i => i.target === node && i.check !== '已暂停调度')
@@ -332,7 +309,7 @@ export function Diagnosis({ cluster, data, initial, all }) {
   const [limit, more] = useState(50)
   const rows = data.pods.filter(
     p =>
-      (!only || p.state !== 'Ready' || p.restarts >= 5) &&
+      (!only || p.state !== 'Ready' || p.recent >= 5 || p.oom) &&
       [p.namespace, p.name, p.node, p.state]
         .join(' ')
         .toLowerCase()
@@ -354,7 +331,7 @@ export function Diagnosis({ cluster, data, initial, all }) {
               checked={only}
               onChange={e => toggle(e.target.checked)}
             />{' '}
-            仅异常与高重启
+            异常与近期重启
           </label>
         </header>
         {!rows.length && <p>没有匹配的 Pod</p>}
@@ -397,6 +374,14 @@ export function Diagnosis({ cluster, data, initial, all }) {
               {report.pod.state} · {report.pod.node || '尚未调度'} · 重启{' '}
               {report.pod.restarts} 次
             </p>
+            <p>
+              {report.pod.owner} · {report.pod.recent || 0} 次近期重启
+            </p>
+            {Object.entries(report.images || {}).map(([k, v]) => (
+              <small key={k}>
+                {k} · {v}
+              </small>
+            ))}
             {!report.eventsAvailable && (
               <p role="alert">事件不可用，当前仅显示 Pod 状态。</p>
             )}

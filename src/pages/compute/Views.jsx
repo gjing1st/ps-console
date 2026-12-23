@@ -11,7 +11,7 @@ import {
 } from 'recharts'
 import NodeMonitoring from 'stores/monitoring/node'
 import { Drawer, Efficiency } from './InsightPanels'
-import { estimate } from './insights'
+import { estimate, capacityBreakdown } from './insights'
 import { formatGiB } from '../clusters/containers/Nodes/accelerators'
 import { call, endpoint } from './schedule'
 import {
@@ -71,7 +71,15 @@ const period = hours =>
   hours === 0.5 ? '30 分钟' : hours === 168 ? '7 天' : `${hours} 小时`
 const utilization = v =>
   v == null ? '—' : v > 0 && v < 0.01 ? '<0.01%' : `${Number(v.toFixed(2))}%`
-function useOverviewHistory(cluster, time, kind, hours, list, ranges) {
+function useOverviewHistory(
+  cluster,
+  time,
+  kind,
+  hours,
+  list,
+  ranges,
+  waitingCapacity
+) {
   const [result, setResult] = useState({})
   useEffect(() => {
     if (!kind) return undefined
@@ -98,6 +106,7 @@ function useOverviewHistory(cluster, time, kind, hours, list, ranges) {
           new NodeMonitoring({ cluster }).getApi(),
           {
             view: 'devices',
+            summary: kind.toLowerCase(),
             start,
             end,
             step: `${step}s`,
@@ -117,24 +126,27 @@ function useOverviewHistory(cluster, time, kind, hours, list, ranges) {
       .then(async response => {
         if (
           !response ||
-          !response.results?.length ||
-          response.results.some(r => r.error)
+          (!response.points && !response.results?.length) ||
+          response.partial ||
+          response.results?.some(r => r.error)
         )
           discard()
         if (!active) return
         if (!response) return failed()
-        const cards = readDevices(response, true).filter(c => c.kind === kind)
-        const points = historyPoints(cards, start, end, step)
+        const cards =
+          response.cards ||
+          readDevices(response, true).filter(c => c.kind === kind)
+        const points = response.points || historyPoints(cards, start, end, step)
         const summary = activity(list, cards, points, start, end, step)
         const pending = [...summary.pending]
         const snapshot = {
           ...scope,
           points,
           summary,
-          partial: response.results?.some(r => r.error),
+          partial: response.partial || response.results?.some(r => r.error),
         }
         setResult({ ...snapshot, idle: pending.length ? null : summary.idle })
-        if (!pending.length) return
+        if (!pending.length || waitingCapacity) return
         const confirmed = [...summary.idleCards]
         let idle = summary.idle
         let missing = false
@@ -150,7 +162,9 @@ function useOverviewHistory(cluster, time, kind, hours, list, ranges) {
             else {
               idle += count
               const assigned = new Set(
-                (report.allocations || []).map(a => a.deviceID || a.uuid)
+                (report.allocations || [])
+                  .filter(a => !a.waiting)
+                  .map(a => a.deviceID || a.uuid)
               )
               const n = list.find(item => item.name === node)
               confirmed.push(
@@ -181,7 +195,7 @@ function useOverviewHistory(cluster, time, kind, hours, list, ranges) {
     return () => {
       active = false
     }
-  }, [hours, cluster, time, kind, list, ranges])
+  }, [hours, cluster, time, kind, list, ranges, waitingCapacity])
   return result.cluster === cluster &&
     result.hours === hours &&
     result.kind === kind
@@ -349,7 +363,15 @@ function Breakdown({ nodes, base }) {
   )
 }
 
-export function Overview({ nodes, base, cluster, time, ranges }) {
+export function Overview({
+  nodes,
+  base,
+  cluster,
+  time,
+  ranges,
+  pending,
+  waitingCapacity,
+}) {
   const [selected, setSelected] = useState('GPU')
   const [hours, setHours] = useState(1)
   const sets = useMemo(
@@ -360,7 +382,15 @@ export function Overview({ nodes, base, cluster, time, ranges }) {
     [nodes]
   )
   const { kind, list } = sets.find(s => s.kind === selected) || sets[0] || {}
-  const result = useOverviewHistory(cluster, time, kind, hours, list, ranges)
+  const result = useOverviewHistory(
+    cluster,
+    time,
+    kind,
+    hours,
+    list,
+    ranges,
+    pending || waitingCapacity
+  )
   const { summary } = result
   if (!sets.length) return <section>暂无加速卡资源或监控数据</section>
   const cards = list.flatMap(n => n.cards)
@@ -372,6 +402,7 @@ export function Overview({ nodes, base, cluster, time, ranges }) {
   const idleCards = [
     ...(result.confirmed || summary?.idleCards || []),
   ].sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }))
+  const breakdown = capacityBreakdown(whole)
   const estimates = list
     .filter(n => n.resources.some(r => !r.partitioned))
     .map(estimate)
@@ -400,7 +431,11 @@ export function Overview({ nodes, base, cluster, time, ranges }) {
       !estimates.length || unknown
         ? '—'
         : estimates.reduce((s, e) => s + e.value, 0),
-      unknown ? `${unknown} 台节点数据不足` : '已启用资源池内的整卡',
+      unknown
+        ? `${unknown} 台节点数据不足`
+        : breakdown?.single != null
+        ? `单 Pod 最多 ${breakdown.single} 卡`
+        : '已启用资源池内的整卡',
     ],
     ['剩余整卡', whole.length ? remaining : '—', '未被 Pod 申请'],
     [
@@ -459,6 +494,12 @@ export function Overview({ nodes, base, cluster, time, ranges }) {
       ]
     )
   }
+  const more = stats.splice(4, stats.length - 5)
+  stats.splice(4, 0, [
+    '实时平均利用率',
+    utilization(m.utilization),
+    `采集 ${m.samples} / ${expected} 卡`,
+  ])
   return (
     <div className={styles.dashboard}>
       <div className={styles.switcher}>
@@ -501,9 +542,30 @@ export function Overview({ nodes, base, cluster, time, ranges }) {
           </section>
         ))}
       </div>
+      <details className={styles.metrics}>
+        <summary>更多指标 · 剩余整卡 {more[0][1]} · 活跃与历史利用率</summary>
+        <div>
+          {more.map(([title, value, detail, extra]) => (
+            <div key={title}>
+              <b>
+                {title} · {value}
+              </b>
+              <small>{detail}</small>
+              {extra && <small>{extra}</small>}
+            </div>
+          ))}
+        </div>
+      </details>
       <div className={styles.summaryLine}>
-        剩余整卡包含未入池节点。池内可调度估算排除暂停、隔离、未就绪、需容忍污点及共享设备，显存占用仅作提示。实际调度还受项目配额、单
-        Pod 限额和亲和性影响。
+        {breakdown && (
+          <div className={styles.cardBreakdown}>
+            剩余 <b>{remaining} 卡</b> · 未入池 <b>{breakdown.unpooled} 卡</b> ·
+            池内受限 <b>{breakdown.restricted} 卡</b> · 池内可调度估算{' '}
+            <b>{breakdown.eligible} 卡</b>
+          </div>
+        )}
+        按 Kubernetes
+        资源申请估算，显存占用仅作提示。实际调度还受项目配额、型号和亲和性限制。
       </div>
       {idleCards.length > 0 && (
         <details className={styles.idleCards}>
@@ -597,7 +659,7 @@ export function Nodes({ nodes, base }) {
               '平均利用率',
               '显存用量',
               '资源池',
-              '可调度估算',
+              '池内可调度估算',
               '',
             ].map(title => (
               <th key={title}>{title}</th>
@@ -608,6 +670,7 @@ export function Nodes({ nodes, base }) {
           {rows.map(n => {
             const link = `${base}/devices?node=${encodeURIComponent(n.name)}`
             const est = estimate(n)
+            const limit = capacityBreakdown(n.resources)?.single
             const m = n.usage
             return (
               <tr key={n.name + n.kind}>
@@ -673,6 +736,9 @@ export function Nodes({ nodes, base }) {
                 <td title={est.reason}>
                   {est.value == null ? '—' : `${est.value} 卡`}
                   {est.reason && <small>{est.reason}</small>}
+                  {limit != null && limit < est.value && (
+                    <small>单 Pod 最多 {limit} 卡</small>
+                  )}
                 </td>
                 <td>
                   <Link to={link}>单卡监控 →</Link>
@@ -760,6 +826,10 @@ export function Devices({
     .flatMap(n => n.cards)
   if (sort) cards.sort((a, b) => (b[sort] ?? -1) - (a[sort] ?? -1))
   const selected = device ? cards.find(c => c.id === device) : cards[0]
+  const pageSize = 24
+  const count = Math.ceil(cards.length / pageSize)
+  const current = Math.max(0, Math.floor(cards.indexOf(selected) / pageSize))
+  const jump = n => onFilter(filter, cards[n * pageSize]?.id)
   return (
     <>
       <section>
@@ -796,9 +866,25 @@ export function Devices({
             ))}
           </select>
         </h2>
-        <div className={styles.cardList}>
+        {count > 1 && (
+          <div className={styles.actions}>
+            <button disabled={!current} onClick={() => jump(current - 1)}>
+              上一页
+            </button>
+            <span>
+              {current + 1} / {count} 页 · 每页 {pageSize} 张
+            </span>
+            <button
+              disabled={current + 1 >= count}
+              onClick={() => jump(current + 1)}
+            >
+              下一页
+            </button>
+          </div>
+        )}
+        <div className={styles.cardList} key={`${filter}:${current}`}>
           <CardTable
-            cards={cards}
+            cards={cards.slice(current * pageSize, (current + 1) * pageSize)}
             selected={selected?.id}
             onSelect={id => onFilter(filter, id)}
           />

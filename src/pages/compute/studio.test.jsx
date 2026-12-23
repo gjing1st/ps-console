@@ -159,3 +159,73 @@ test('creates an instance without vLLM, then stops it without removing the volum
   expect(root.querySelector('tbody button').disabled).toBe(true)
   unmountComponentAtNode(root)
 })
+
+test('launches a template and binds the newly created workspace by UID', async () => {
+  globals.app = { isMultiCluster: false }
+  const root = document.createElement('div')
+  global.request = {
+    get: jest.fn(async () => ({ items: [] })),
+    post: jest.fn(async (url, body) => ({
+      metadata: { ...body.metadata, uid: 'fresh' },
+    })),
+  }
+  const provided = {
+    data: {
+      projects: ['demo'],
+      runtimes: [
+        { id: 'lab', arch: 'arm64', device: 'cpu', tool: 'jupyterlab' },
+      ],
+      profiles: [
+        {
+          id: 'dev',
+          title: 'Python',
+          enabled: true,
+          runtime: 'lab',
+          cpu: 2,
+          memory: 4,
+          cards: 0,
+          hours: 8,
+          size: 20,
+        },
+      ],
+    },
+  }
+  await act(async () => {
+    render(
+      <MemoryRouter>
+        <AI
+          provided={provided}
+          launch={{ project: 'demo', profile: 'dev' }}
+          section="instances"
+          cluster="default"
+          project="demo"
+          nodes={[]}
+          time={1}
+          reload={() => {}}
+        />
+      </MemoryRouter>,
+      root
+    )
+    await new Promise(resolve => setTimeout(resolve, 30))
+  })
+  const form = root.querySelector('form')
+  expect(form).toBeTruthy()
+  act(() =>
+    Simulate.change(form.querySelector('input'), {
+      target: { value: 'sample' },
+    })
+  )
+  await act(async () => {
+    Simulate.submit(form)
+  })
+  expect(request.post.mock.calls[0][1].metadata.name).toBe('ws-sample')
+  expect(request.post.mock.calls[1][1].spec).toMatchObject({
+    profile: 'dev',
+    claimUID: 'fresh',
+    claim: 'ws-sample',
+    cards: 0,
+  })
+  act(() => {
+    unmountComponentAtNode(root)
+  })
+})

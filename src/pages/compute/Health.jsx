@@ -1,5 +1,6 @@
 import React, { useState } from 'react'
 import { Link } from 'react-router-dom'
+import { processCount } from './data'
 import { useList } from './Dispatch'
 import { call, endpoint } from './schedule'
 import confirmAction from './confirmAction'
@@ -33,8 +34,14 @@ export function signals(nodes) {
         const issues = []
         if (card.temperature >= 85)
           issues.push(`温度过高 ${card.temperature} °C`)
-        if (card.xid > 0) issues.push(`最近 XID ${card.xid}`)
-        if (card.ecc > 0) issues.push(`不可纠正 ECC ${card.ecc}`)
+        if (kind === 'GPU' && card.xid > 0)
+          issues.push(
+            card.xid === 31
+              ? '最近 XID 31 · GPU 内存访问异常'
+              : `最近 XID ${card.xid}`
+          )
+        if (kind === 'GPU' && card.ecc > 0)
+          issues.push(`不可纠正 ECC ${card.ecc}`)
         if (card.temperature == null) issues.push('缺少温度数据')
         rows.push({ node, card, device: card.name, issues })
       }
@@ -61,6 +68,9 @@ export default function Health({
   const records = section === 'faults'
   const alerts = section === 'alerts'
   const samples = signals(nodes)
+  const partial = samples.filter(
+    ({ card }) => card?.kind === 'GPU' && (card.xid == null || card.ecc == null)
+  ).length
   const matches = (i, r) =>
     i.node === r.node.name &&
     i.device === (r.card?.uuid ? `${r.device} · ${r.card.uuid}` : r.device)
@@ -304,9 +314,13 @@ export default function Health({
             <Link to={`${base}/faults`}>故障记录 →</Link>
           </h2>
           <small>
+            {partial > 0 && (
+              <b className={styles.note}>{partial} 张 GPU 错误指标不完整。 </b>
+            )}
             按当前采样检查。温度 ≥ 85 °C 即提示，Prometheus 温度告警持续 5
-            分钟才触发。XID 为最近错误码，ECC 为累计不可纠正次数。缺失的指标显示
-            —，不代表正常。
+            分钟才触发。GPU 显示 XID / ECC，NPU
+            检查温度及设备注册，进程数仅供参考。缺失的指标显示 —。未上报 XID
+            时无法判断是否有历史错误。
           </small>
           <small>
             <Link to={`/operations/${cluster}/inspection`}>
@@ -317,17 +331,23 @@ export default function Health({
           <table>
             <thead>
               <tr>
-                {['节点 / 设备', '温度', 'XID / ECC', '检查结果', '操作'].map(
-                  k => (
-                    <th key={k}>{k}</th>
-                  )
-                )}
+                {[
+                  '节点 / 设备',
+                  '温度',
+                  'GPU 错误 / NPU 进程',
+                  '检查结果',
+                  '操作',
+                ].map(k => (
+                  <th key={k}>{k}</th>
+                ))}
               </tr>
             </thead>
             <tbody>
               {rows.map(({ node: n, card: c, device, issues }) => {
                 const id = c?.uuid ? `${device} · ${c.uuid}` : device
                 const issue = issues.join('、')
+                const npu = c?.kind === 'NPU'
+                const incomplete = !npu && (c?.xid == null || c?.ecc == null)
                 const open = active.some(
                   i => i.node === n.name && i.device === id
                 )
@@ -343,20 +363,20 @@ export default function Health({
                       {c?.temperature == null ? '—' : `${c.temperature} °C`}
                     </td>
                     <td>
-                      {c?.xid ?? '—'} / {c?.ecc ?? '—'}
+                      {npu
+                        ? `进程 ${processCount(c) ?? '—'}`
+                        : `${c?.xid ?? '—'} / ${c?.ecc ?? '—'}`}
                     </td>
                     <td
                       className={
-                        issue
-                          ? styles.note
-                          : c?.xid == null || c?.ecc == null
-                          ? ''
-                          : styles.ready
+                        issue ? styles.note : incomplete ? '' : styles.ready
                       }
                     >
                       {issue ||
-                        (c?.xid == null || c?.ecc == null
+                        (incomplete
                           ? '部分指标缺失'
+                          : npu
+                          ? '温度正常'
                           : '已采集项无异常')}
                     </td>
                     <td>
@@ -394,6 +414,8 @@ export default function Health({
                 ? '未检测到设备或节点数据'
                 : filter.trim()
                 ? '当前筛选下无匹配项'
+                : partial
+                ? '已采集项未发现异常，部分 GPU 指标缺失'
                 : '当前采样未发现异常'}
             </p>
           )}

@@ -1,6 +1,5 @@
-import { call, core, endpoint } from '../compute/schedule'
+import { call, endpoint } from '../compute/schedule'
 
-export const marker = 'compute.panshu.io/maintenance'
 export const path = (cluster, section = 'overview') =>
   `/operations/${cluster}/${section}`
 export const diagnosticPath = (cluster, ns, name) =>
@@ -33,7 +32,10 @@ export function series(data) {
         .filter(
           v => v && v[1] != null && v[1] !== '' && Number.isFinite(Number(v[1]))
         )
-        .map(([t, v]) => [t, Number(v) * 100])
+        .map(([t, v]) => [
+          t,
+          Number(v) * (s.metric_name.endsWith('_utilisation') ? 100 : 1),
+        ])
     })
   })
   return points
@@ -60,100 +62,16 @@ export function suggestions(n, metrics) {
 }
 export const preview = (cluster, node) =>
   call('get', `${endpoint(cluster)}/maintenance/${node}`)
-const nodeUrl = (cluster, node) =>
-  `api${
-    globals.app.isMultiCluster ? `/clusters/${cluster}` : ''
-  }/v1/nodes/${node}`
-function patch(cluster, plan, cordon, token) {
-  return call('patch', nodeUrl(cluster, plan.node), {
-    metadata: {
-      resourceVersion: plan.version,
-      uid: plan.uid,
-      annotations: { [marker]: token },
-    },
-    spec: { unschedulable: cordon },
+export function submitMaintenance(cluster, plan, action) {
+  if (
+    !plan?.uid ||
+    !['cordon', 'resume', 'drain'].includes(action) ||
+    (plan.protected && action !== 'resume') ||
+    (action === 'drain' && plan.pods.some(p => !p.skip && p.block.length))
+  )
+    throw new Error('请重新预检节点与阻塞项')
+  return call('post', `${endpoint(cluster)}/maintenance/${plan.node}`, {
+    action,
+    plan,
   })
-}
-export function fingerprint(p) {
-  return JSON.stringify([
-    p.uid,
-    p.cordoned,
-    p.marker,
-    p.protected,
-    p.pods.map(v => [v.uid, v.skip, v.block, v.notes, v.candidate]),
-  ])
-}
-export async function maintain(
-  cluster,
-  plan,
-  action,
-  progress,
-  active = () => true
-) {
-  function ensureActive() {
-    if (!active()) throw new Error('维护页面已关闭')
-  }
-  if (!['drain', 'cordon', 'resume'].includes(action))
-    throw new Error('未知操作')
-  const now = await preview(cluster, plan.node)
-  ensureActive()
-  if (fingerprint(plan) !== fingerprint(now))
-    throw new Error('节点或迁移条件已变化，请刷新并重新确认')
-  if (action === 'resume') {
-    if (!now.cordoned) throw new Error('节点已恢复调度')
-    await patch(cluster, now, false, null)
-    return '已恢复调度'
-  }
-  if (now.protected) throw new Error('不支持在此维护控制平面或 etcd 节点')
-  const token = now.marker || `ops-${Date.now()}`
-  const rows = now.pods.filter(p => !p.skip)
-  if (action === 'drain' && rows.some(r => r.block.length))
-    throw new Error('存在排空阻塞项')
-  if (!now.cordoned) await patch(cluster, now, true, token)
-  if (action === 'cordon') return '已进入维护模式，原有 Pod 保持运行'
-  let count = 0
-  try {
-    const check = await preview(cluster, plan.node)
-    if (
-      check.uid !== now.uid ||
-      check.protected ||
-      !check.cordoned ||
-      check.marker !== (now.cordoned ? now.marker : token) ||
-      fingerprint({ ...check, cordoned: now.cordoned, marker: now.marker }) !==
-        fingerprint(now)
-    )
-      throw new Error('维护条件已变化')
-    for (const r of rows) {
-      ensureActive()
-      progress(
-        `正在申请驱逐 ${r.namespace}/${r.name} · ${count}/${rows.length}`
-      )
-      const current = await call('get', nodeUrl(cluster, plan.node))
-      if (
-        current.metadata.uid !== now.uid ||
-        !current.spec.unschedulable ||
-        (current.metadata.annotations?.[marker] || '') !== check.marker
-      )
-        throw new Error('节点已退出维护或被替换')
-      const podUrl = `${core(cluster, r.namespace)}/pods/${r.name}`
-      const pod = await call('get', podUrl)
-      if (pod.metadata.uid !== r.uid || pod.spec.nodeName !== plan.node)
-        throw new Error('Pod 已变更，请重新预览')
-      ensureActive()
-      await call('post', `${podUrl}/eviction`, {
-        apiVersion: 'policy/v1',
-        kind: 'Eviction',
-        metadata: { name: r.name, namespace: r.namespace },
-        deleteOptions: { preconditions: { uid: r.uid } },
-      })
-      count++
-    }
-    return `已受理 ${count} 个驱逐请求。节点保持暂停调度，请刷新确认 Pod 终止和新副本就绪。`
-  } catch (e) {
-    throw new Error(
-      `排空中止，已受理 ${count} 个驱逐请求。请检查节点状态，可重试或恢复调度。${errorText(
-        e
-      )}`
-    )
-  }
 }

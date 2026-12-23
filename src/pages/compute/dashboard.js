@@ -177,15 +177,17 @@ export function activity(nodes, history, points, start, end, step) {
         )
           samples.set(t, +v)
       }
-      if (samples.size < expected * 0.9 || !samples.has(end)) return
-      const total = [...samples.values()].reduce((a, b) => a + b, 0)
+      // Older API servers return the full series. New ones send window totals.
+      const count = row.count ?? samples.size
+      if (count < expected * 0.9 || !(row.last ?? samples.has(end))) return
+      const total =
+        row.total ?? [...samples.values()].reduce((a, b) => a + b, 0)
       covered++
-      if (samples.size === expected && Number.isFinite(card.utilization))
-        complete++
+      if (count === expected && Number.isFinite(card.utilization)) complete++
       if (total > 0) {
         active++
-        if (total / samples.size < 10) low++
-      } else if (samples.size === expected && card.utilization === 0) {
+        if (total / count < 10) low++
+      } else if (count === expected && card.utilization === 0) {
         zero.push(card)
       }
     })
@@ -235,7 +237,9 @@ export function allocatedZeros(ids, report) {
   )
     return null
   const assigned = new Set(
-    (report.allocations || []).map(a => a.deviceID || a.uuid)
+    (report.allocations || [])
+      .filter(a => !a.waiting)
+      .map(a => a.deviceID || a.uuid)
   )
   return ids.filter(id => assigned.has(id)).length
 }

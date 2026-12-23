@@ -197,6 +197,47 @@
       color: #52647a;
     }
   }
+  .amount,
+  .axis {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 2px 10px;
+    font-size: 12px;
+    color: #52647a;
+  }
+  .amount {
+    margin: 5px 0 12px;
+    strong {
+      display: inline;
+      margin: 0;
+      color: #23334c;
+      font-size: 14px;
+    }
+  }
+  .plot {
+    position: relative;
+    cursor: crosshair;
+  }
+  .tip {
+    position: absolute;
+    pointer-events: none;
+    top: -20px;
+    background: #23334c;
+    color: white;
+    padding: 7px 12px;
+    border-radius: 5px;
+    font-size: 12px;
+    z-index: 2;
+    box-shadow: 0 3px 10px #23334c22;
+  }
+  .trend[data-status='warn'] .trendHeading b {
+    color: #b75b00;
+  }
+  .trend[data-status='high'] .trendHeading b {
+    color: #c12d35;
+  }
   .trendHeading {
     display: flex;
     align-items: center;
@@ -301,6 +342,128 @@
       position: sticky;
       top: 0;
       z-index: 1;
+    }
+  }
+}
+
+.panel {
+  .overviewGrid {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(310px, 1fr);
+    gap: 14px;
+  }
+  .radarLayout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(295px, 1fr);
+    gap: 18px;
+    align-items: center;
+  }
+  .radar {
+    width: 100%;
+    max-height: 268px;
+  }
+  .axisLink {
+    display: grid;
+    grid-template-columns: 1fr auto 62px 14px;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 0;
+    border-bottom: 1px solid #edf1f6;
+    font-variant-numeric: tabular-nums;
+    span {
+      color: #344861;
+    }
+    b {
+      text-align: right;
+    }
+  }
+  .actions {
+    margin: 18px 0 0;
+  }
+  .actions a {
+    background: white;
+    border-radius: 5px;
+    border: 1px solid #cde5dd;
+    padding: 5px 10px;
+  }
+  .split .line span {
+    flex: 1;
+    min-width: 120px;
+  }
+  .split section {
+    max-height: 380px;
+  }
+  @media (max-width: 1200px) {
+    .overviewGrid {
+      grid-template-columns: 1fr;
+      gap: 0;
+    }
+  }
+  @media (max-width: 760px) {
+    .radarLayout {
+      grid-template-columns: 1fr;
+    }
+  }
+}
+
+.layout nav {
+  max-height: calc(100vh - 105px);
+  overflow-y: auto;
+  details a,
+  details a:last-child {
+    display: block;
+    margin: 2px 0;
+    padding: 7px 10px 7px 30px;
+    border: 0;
+    font-size: 13px;
+  }
+  summary {
+    cursor: pointer;
+    font-size: 14px;
+    font-weight: 600;
+    color: #34465e;
+    padding: 10px 12px;
+  }
+  summary:hover {
+    background: #e2edf4;
+    border-radius: 6px;
+  }
+  details[open] summary {
+    color: #007956;
+  }
+}
+.panel {
+  .severe {
+    color: #b92830;
+  }
+  .bars {
+    display: flex;
+    gap: 5px;
+    min-width: 310px;
+    margin: 20px 0 8px;
+    > div {
+      display: flex;
+      position: relative;
+      justify-content: center;
+      align-items: flex-end;
+      gap: 2px;
+      flex: 1;
+      height: 85px;
+      border-bottom: 1px solid #dae5ef;
+      margin-bottom: 22px;
+    }
+    span {
+      width: 28%;
+      background: #d97c23;
+      border-radius: 3px 3px 0 0;
+    }
+    span + span {
+      background: #009a72;
+    }
+    small {
+      position: absolute;
+      top: 87px;
+      font-size: 10px;
     }
   }
 }

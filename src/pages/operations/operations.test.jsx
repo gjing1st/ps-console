@@ -3,7 +3,7 @@ import { render, unmountComponentAtNode } from 'react-dom'
 import { act } from 'react-dom/test-utils'
 import { MemoryRouter, Route } from 'react-router-dom'
 import Operations from './index'
-import { maintain, series, suggestions, marker } from './model'
+import { submitMaintenance, series, suggestions } from './model'
 
 jest.mock('utils/events', () => ({ eventKeys: {} }))
 const plan = {
@@ -33,65 +33,20 @@ beforeEach(() => {
     post: jest.fn(),
   }
 })
-test('dry preview prevents changed, blocked and protected drains without writing', async () => {
-  for (const state of [
-    { ...plan, uid: 'changed' },
+test('blocked and protected plans cannot be submitted', () => {
+  for (const p of [
     { ...plan, protected: true },
     { ...plan, pods: [{ ...plan.pods[0], block: ['PDB'] }] },
-  ]) {
-    request.get.mockResolvedValueOnce(state)
-    await expect(
-      maintain(
-        'default',
-        state.uid === 'changed' ? plan : state,
-        'drain',
-        jest.fn()
-      )
-    ).rejects.toThrow()
-  }
-  expect(request.patch).not.toHaveBeenCalled()
+  ])
+    expect(() => submitMaintenance('default', p, 'drain')).toThrow()
   expect(request.post).not.toHaveBeenCalled()
 })
-test('only patches selected node and evicts reviewed UID through policy/v1', async () => {
+test('submits the complete plan once, without browser-side eviction', async () => {
   globals.app.isMultiCluster = true
-  let token
-  request.patch.mockImplementation((url, body) => {
-    token = body.metadata.annotations[marker]
-  })
-  request.get.mockImplementation(async url => {
-    if (url.endsWith('/maintenance/a'))
-      return token ? { ...plan, marker: token, cordoned: true } : plan
-    if (url.endsWith('/nodes/a'))
-      return {
-        metadata: { uid: plan.uid, annotations: { [marker]: token } },
-        spec: { unschedulable: true },
-      }
-    return { metadata: { uid: 'id' }, spec: { nodeName: 'a' } }
-  })
-  await maintain('west', plan, 'drain', jest.fn())
-  expect(request.patch.mock.calls[0][0]).toBe('api/clusters/west/v1/nodes/a')
-  expect(request.post).toHaveBeenCalledTimes(1)
-  const [url, body] = request.post.mock.calls[0]
-  expect(url).toBe('api/clusters/west/v1/namespaces/dev/pods/test/eviction')
-  expect(body.deleteOptions.preconditions.uid).toBe('id')
-  expect(body.apiVersion).toBe('policy/v1')
-  request.post.mockRejectedValueOnce({ code: 429 })
-  await expect(
-    maintain(
-      'west',
-      { ...plan, marker: token, cordoned: true },
-      'drain',
-      jest.fn()
-    )
-  ).rejects.toThrow('中断预算')
-  expect(request.patch).toHaveBeenCalledTimes(1)
-  await maintain(
-    'west',
-    { ...plan, marker: token, cordoned: true },
-    'resume',
-    jest.fn()
-  )
-  expect(request.patch.mock.calls[1][1].spec.unschedulable).toBe(false)
+  await submitMaintenance('west', plan, 'drain')
+  expect(request.post.mock.calls[0][0]).toContain('/maintenance/a')
+  expect(request.post.mock.calls[0][1]).toEqual({ plan, action: 'drain' })
+  expect(request.patch).not.toHaveBeenCalled()
 })
 test('zero utilization is distinct from unavailable monitoring', () => {
   const data = series({
@@ -162,11 +117,20 @@ test('operations routes display real report fields and current pod evidence', as
   })
   try {
     for (const [route, value] of [
-      ['overview', '未就绪或失败 Pod'],
+      ['overview', '优先处理'],
+      ['issues', 'Pending'],
+      ['components', 'etcd'],
+      ['certificates', '未采集'],
+      ['events', '集群事件'],
+      ['diagnostics', '节点状态'],
+      ['history', '最近维护操作'],
+      ['risks', '磁盘趋势样本不足'],
+      ['reports', '巡检快照'],
       ['inspection', '导出完整报告'],
       ['nodes?node=a', '排空节点'],
       ['pods?pod=dev/test', '检查污点'],
-      ['resources', 'worker/cpu'],
+      ['resources', '节点容量'],
+      ['ranking', 'worker/cpu'],
     ]) {
       await act(async () => {
         render(

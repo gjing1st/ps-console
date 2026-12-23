@@ -19,13 +19,6 @@
 import React, { Component } from 'react'
 import { observer } from 'mobx-react'
 import { get } from 'lodash'
-import {
-  Radar,
-  RadarChart,
-  PolarGrid,
-  PolarAngleAxis,
-  PolarRadiusAxis,
-} from 'recharts'
 import { Loading } from '@kube-design/components'
 import { Panel } from 'components/Base'
 
@@ -33,8 +26,9 @@ import { getLastMonitoringData } from 'utils/monitoring'
 
 import ClusterMonitorStore from 'stores/monitoring/cluster'
 
-import ResourceItem from './ResourceItem'
+import { formatAmount, rateLabel } from '../../../../../operations/capacity'
 
+import { sample } from '../sample'
 import styles from './index.scss'
 
 const MetricTypes = {
@@ -42,8 +36,8 @@ const MetricTypes = {
   cpu_total: 'cluster_cpu_total',
   memory_usage: 'cluster_memory_usage_wo_cache',
   memory_total: 'cluster_memory_total',
-  disk_size_usage: 'cluster_disk_size_usage',
-  disk_size_capacity: 'cluster_disk_size_capacity',
+  disk_usage: 'cluster_disk_size_usage',
+  disk_total: 'cluster_disk_size_capacity',
   pod_count: 'cluster_pod_running_count',
   pod_capacity: 'cluster_pod_quota',
 }
@@ -60,7 +54,7 @@ export default class ResourcesUsage extends Component {
     return this.monitorStore.data
   }
 
-  getValue = data => get(data, 'value[1]', 0)
+  getValue = data => sample(get(data, 'value[1]'))
 
   fetchData = () => {
     this.monitorStore.fetchMetrics({
@@ -69,69 +63,67 @@ export default class ResourcesUsage extends Component {
     })
   }
 
-  getResourceOptions = () => {
-    const data = getLastMonitoringData(this.metrics)
-    return [
-      {
-        name: 'CPU',
-        unitType: 'cpu',
-        used: this.getValue(data[MetricTypes.cpu_usage]),
-        total: this.getValue(data[MetricTypes.cpu_total]),
-      },
-      {
-        name: t('MEMORY'),
-        unitType: 'memory',
-        used: this.getValue(data[MetricTypes.memory_usage]),
-        total: this.getValue(data[MetricTypes.memory_total]),
-      },
-      {
-        name: t('POD'),
-        unitType: '',
-        used: this.getValue(data[MetricTypes.pod_count]),
-        total: this.getValue(data[MetricTypes.pod_capacity]),
-      },
-      {
-        name: t('DISK'),
-        unitType: 'disk',
-        used: this.getValue(data[MetricTypes.disk_size_usage]),
-        total: this.getValue(data[MetricTypes.disk_size_capacity]),
-      },
-    ]
-  }
-
-  getRadarOptions = options =>
-    options.map(option => ({
-      name: option.name,
-      usage: Math.round((option.used * 100) / (option.total || option.used)),
-    }))
-
   render() {
-    const options = this.getResourceOptions()
-    const radarOptions = this.getRadarOptions(options)
-
+    const data = getLastMonitoringData(this.metrics)
+    const value = name => this.getValue(data[MetricTypes[name]])
     return (
-      <Panel title={t('RESOURCE_USAGE')}>
+      <Panel title="资源使用情况">
         <Loading spinning={this.monitorStore.isLoading}>
           <div className={styles.wrapper}>
-            <div className={styles.chart}>
-              <RadarChart
-                cx={180}
-                cy={158}
-                width={360}
-                height={316}
-                data={radarOptions}
-              >
-                <PolarGrid gridType="circle" />
-                <PolarAngleAxis dataKey="name" />
-                <PolarRadiusAxis domain={[0, 100]} />
-                <Radar dataKey="usage" stroke="#345681" fill="#1c2d4267" />
-              </RadarChart>
-            </div>
-            <div className={styles.list}>
-              {options.map(option => (
-                <ResourceItem key={option.name} {...option} />
-              ))}
-            </div>
+            <table>
+              <thead>
+                <tr>
+                  <th>资源</th>
+                  <th>实际使用</th>
+                  <th>剩余</th>
+                  <th>总容量</th>
+                  <th>使用率</th>
+                </tr>
+              </thead>
+              <tbody>
+                {[
+                  ['cpu', 'CPU'],
+                  ['memory', '内存'],
+                  ['disk', '磁盘'],
+                  ['pod', 'Pod'],
+                ].map(([key, label]) => {
+                  const total = value(
+                    key === 'pod' ? 'pod_capacity' : `${key}_total`
+                  )
+                  const usage = value(
+                    key === 'pod' ? 'pod_count' : `${key}_usage`
+                  )
+                  const valid = total > 0 && usage !== null
+                  const rate = valid ? (usage * 100) / total : null
+                  const amount = n => formatAmount(key, n, total || n)
+                  return (
+                    <tr key={key}>
+                      <th>{label}</th>
+                      <td>{amount(usage)}</td>
+                      <td>
+                        {valid ? amount(Math.max(0, total - usage)) : '—'}
+                      </td>
+                      <td>{amount(total)}</td>
+                      <td>
+                        <div
+                          className={styles.rate}
+                          data-status={
+                            rate >= 90 ? 'high' : rate >= 80 ? 'warn' : ''
+                          }
+                        >
+                          {valid && (
+                            <span>
+                              <i style={{ width: `${Math.min(rate, 100)}%` }} />
+                            </span>
+                          )}
+                          {rateLabel(rate)}
+                        </div>
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
           </div>
         </Loading>
       </Panel>
