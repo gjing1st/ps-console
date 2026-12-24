@@ -206,7 +206,28 @@ function Card({ url, kind, ns, to }) {
     </Link>
   )
 }
+function NodeMetrics({ url }) {
+  const { result, error } = useData(`${url}/metrics`)
+  if (error)
+    return <p role="alert">{error}，请检查 Metrics Server 和节点指标权限。</p>
+  if (!result) return <p>读取指标中…</p>
+  if (!result.items.length) return <p>暂未收到节点指标样本</p>
+  return (
+    <dl>
+      {result.items.map(row => (
+        <div key={row.name}>
+          <dt>{row.name}</dt>
+          <dd>
+            CPU {row.cpuMilli} m · 内存 {row.memoryMi} MiB
+          </dd>
+          <small>{date(row.timestamp)}</small>
+        </div>
+      ))}
+    </dl>
+  )
+}
 function Overview({ c, url, ns, to }) {
+  const [showMetrics, toggle] = useState(false)
   return (
     <>
       <div className={styles.cards}>
@@ -242,6 +263,9 @@ function Overview({ c, url, ns, to }) {
             ['workloads', '工作负载'],
             ['storage', '存储'],
             ['metrics', '资源指标'],
+            ['monitoring', 'Prometheus Operator'],
+            ['snapshots', '卷快照'],
+            ['logging', '日志扩展'],
           ].map(([k, v]) => (
             <div key={k}>
               <dt>{v}</dt>
@@ -252,6 +276,10 @@ function Overview({ c, url, ns, to }) {
           ))}
         </dl>
         <p>API 发现结果来自上次连接检测，实际操作还需目标集群授权。</p>
+        <button onClick={() => toggle(!showMetrics)}>
+          {showMetrics ? '收起指标' : '查看节点实时指标'}
+        </button>
+        {showMetrics && <NodeMetrics url={url} />}
       </section>
     </>
   )

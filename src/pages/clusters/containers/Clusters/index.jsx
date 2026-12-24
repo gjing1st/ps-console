@@ -119,8 +119,18 @@ class Clusters extends React.Component {
 
   closeNative = () => this.setState({ dialog: null })
 
-  nativeDone = () =>
-    this.setState(s => ({ dialog: null, nativeVersion: s.nativeVersion + 1 }))
+  nativeDone = result => {
+    if (result?.created) this.handleSearch(this.state.filters)
+    this.setState(s => ({
+      dialog: null,
+      nativeVersion: s.nativeVersion + 1,
+      notice: result?.finished
+        ? '切换完成，已移除原生连接。'
+        : result?.created
+        ? '已提交增强接入。待同名增强成员就绪后，在原生连接菜单中选择“完成增强切换”。'
+        : '',
+    }))
+  }
 
   showAddCluster = () => {
     this.closeNative()
@@ -291,7 +301,10 @@ class Clusters extends React.Component {
                 isOperation={item.mode === 'native' || this.isOperation}
                 itemActions={
                   item.mode === 'native'
-                    ? actions(item)
+                    ? actions(
+                        item,
+                        platform.some(row => row.name === item.name)
+                      )
                     : this.getItemActions(item)
                 }
               />
@@ -370,6 +383,7 @@ class Clusters extends React.Component {
           description={t('CLUSTER_DESC')}
           extra={this.renderSearch()}
         />
+        {this.state.notice && <p role="status">{this.state.notice}</p>}
         <NativeList
           version={this.state.nativeVersion}
           manage={this.isOperation}

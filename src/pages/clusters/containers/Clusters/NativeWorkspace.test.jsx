@@ -363,3 +363,18 @@ test('list only grants suppress write and session controls but allow scoped deta
     ).toBeTruthy()
   }
 })
+
+test('node metrics load only on demand for this member', async () => {
+  await show('overview')
+  expect(request.get.mock.calls.some(([url]) => url.endsWith('/metrics'))).toBe(
+    false
+  )
+  request.get.mockResolvedValueOnce({
+    items: [{ name: 'node1', cpuMilli: 200, memoryMi: 48 }],
+  })
+  await act(async () => {
+    Simulate.click(button('查看节点实时指标'))
+  })
+  expect(request.get.mock.calls.pop()[0]).toMatch(/test-id\/metrics$/)
+  expect(root.textContent).toContain('200 m')
+})

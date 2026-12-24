@@ -137,3 +137,52 @@ test.each([true, false])(
     })
   }
 )
+
+test('upgrade checks identity and requires explicit name without deleting from the browser', async () => {
+  const done = jest.fn()
+  request.post
+    .mockResolvedValueOnce({ ...record, version: 'v3.4.1' })
+    .mockResolvedValueOnce({ created: true })
+  render(<NativeDialog mode="upgrade" cluster={record} done={done} />, root)
+  act(() => {
+    Simulate.change(document.body.querySelector('textarea'), {
+      target: { value: 'config' },
+    })
+  })
+  await click('只读预检')
+  expect(request.post.mock.calls[0][1].confirm).toBeUndefined()
+  expect(button('确认转为增强成员').disabled).toBe(true)
+  act(() => {
+    Simulate.change(document.body.querySelector('input'), {
+      target: { value: 'east' },
+    })
+  })
+  await click('确认转为增强成员')
+  expect(request.post.mock.calls[1][1]).toMatchObject({
+    uid: 'east-id',
+    revision: '12',
+    confirm: 'east',
+  })
+  expect(request.delete).not.toHaveBeenCalled()
+  expect(done).toHaveBeenCalledWith({ created: true })
+})
+
+test('finish requests an identity and readiness check before retiring the source', async () => {
+  const done = jest.fn()
+  request.post.mockResolvedValueOnce({ finished: true })
+  render(<NativeDialog mode="finish" cluster={record} done={done} />, root)
+  act(() => {
+    Simulate.change(document.body.querySelector('input'), {
+      target: { value: 'east' },
+    })
+  })
+  await click('完成增强切换')
+  expect(request.post.mock.calls[0][1]).toEqual({
+    uid: 'east-id',
+    revision: '12',
+    confirm: 'east',
+    finish: true,
+  })
+  expect(request.delete).not.toHaveBeenCalled()
+  expect(done).toHaveBeenCalledWith({ finished: true })
+})

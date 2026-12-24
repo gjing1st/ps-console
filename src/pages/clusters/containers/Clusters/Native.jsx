@@ -146,11 +146,15 @@ export function NativeDialog({ mode, cluster, close, done, legacy }) {
   const [error, fail] = useState('')
   const [confirmed, confirm] = useState(false)
   const creating = mode === 'add'
-  const removing = mode === 'remove'
+  const upgrading = mode === 'upgrade'
+  const finishing = mode === 'finish'
+  const removing = mode === 'remove' || finishing
   const detail = mode === 'detail'
   const url = cluster && `${api}/${cluster.uid}`
   const title = {
     add: '添加集群',
+    upgrade: '转为增强成员',
+    finish: '完成增强切换',
     rotate: '更新原生集群凭据',
     remove: '解除原生纳管',
     detail: '原生集群详情',
@@ -160,7 +164,40 @@ export function NativeDialog({ mode, cluster, close, done, legacy }) {
     wait(true)
     fail('')
     try {
-      if (creating && !preview) {
+      if (finishing) {
+        const result = await nativeCall('post', `${url}/upgrade`, {
+          uid: cluster.uid,
+          revision: cluster.revision,
+          confirm: name,
+          finish: true,
+        })
+        if (!result?.finished) throw new Error('请刷新后核对切换状态')
+        done(result)
+        return
+      }
+      if (upgrading) {
+        const res = await nativeCall('post', `${url}/upgrade`, {
+          uid: cluster.uid,
+          revision: cluster.revision,
+          kubeconfig: config,
+          ...(preview ? { confirm: name } : {}),
+        })
+        if (preview) {
+          if (!res?.created)
+            throw new Error('增强接入未确认，请刷新列表核对状态')
+          done(res)
+          return
+        }
+        if (
+          !res?.version ||
+          res.uid !== cluster.uid ||
+          res.name !== cluster.name ||
+          res.revision !== cluster.revision ||
+          res.endpoint !== cluster.endpoint
+        )
+          throw new Error('预检信息不匹配，请刷新重试')
+        review(res)
+      } else if (creating && !preview) {
         const result = await nativeCall(
           'post',
           'kapis/native.panshu.io/v1alpha1/nativepreviews',
@@ -227,7 +264,9 @@ export function NativeDialog({ mode, cluster, close, done, legacy }) {
         ) : removing ? (
           <>
             <p>
-              仅删除管理端保存的连接和凭据，不删除远端集群或工作负载。请输入集群名称确认。
+              {finishing
+                ? '将核对增强成员的 UID 和就绪状态。通过后移除原生连接和凭据，保留增强成员。请输入集群名称确认。'
+                : '仅删除管理端保存的连接和凭据，不删除远端集群或工作负载。请输入集群名称确认。'}
             </p>
             <input
               aria-label="确认集群名称"
@@ -235,6 +274,24 @@ export function NativeDialog({ mode, cluster, close, done, legacy }) {
               disabled={busy}
               onChange={e => setName(e.target.value)}
             />
+          </>
+        ) : upgrading && preview ? (
+          <>
+            <p>
+              平台版本 {preview.version} · {preview.endpoint}
+            </p>
+            <p>集群 UID　{preview.uid}</p>
+            <p>
+              提交后将创建增强成员并启用联邦同步。原生连接将保留到增强成员就绪，请在原生卡片中选择“完成增强切换”。
+            </p>
+            <label>
+              输入 {cluster.name} 确认切换
+              <input
+                disabled={busy}
+                value={name}
+                onChange={e => setName(e.target.value)}
+              />
+            </label>
           </>
         ) : preview ? (
           <>
@@ -274,12 +331,21 @@ export function NativeDialog({ mode, cluster, close, done, legacy }) {
                 placeholder="粘贴单集群 kubeconfig，使用 HTTPS、内嵌 CA 和令牌或客户端证书"
               />
             </label>
-            <p>
-              请使用最小权限凭据，至少允许读取
-              kube-system、列出节点和查询版本。凭据仅保存在管理端 Secret。请通过
-              HTTPS 访问控制台。
-            </p>
-            {!creating && (
+            {upgrading ? (
+              <p>
+                适用于目标已安装磐枢 member 服务的集群。提供同一 API
+                地址的增强直连凭据，预检会核对
+                UID、成员角色与平台认证配置。提交后凭据将保存在增强集群连接配置中。请通过
+                HTTPS 操作。
+              </p>
+            ) : (
+              <p>
+                请使用最小权限凭据，至少允许读取
+                kube-system、列出节点和查询版本。凭据仅保存在管理端
+                Secret。请通过 HTTPS 访问控制台。
+              </p>
+            )}
+            {!creating && !upgrading && (
               <p>更新前将核对原集群 UID，目标不一致时保留旧凭据。</p>
             )}
           </>
@@ -293,6 +359,7 @@ export function NativeDialog({ mode, cluster, close, done, legacy }) {
             <Button
               disabled={busy}
               onClick={() => {
+                if (upgrading) setName('')
                 review(null)
                 confirm(false)
                 fail('')
@@ -307,7 +374,7 @@ export function NativeDialog({ mode, cluster, close, done, legacy }) {
               loading={busy}
               disabled={
                 busy ||
-                (removing
+                (removing || (upgrading && preview)
                   ? name !== cluster.name
                   : preview
                   ? !confirmed
@@ -315,7 +382,13 @@ export function NativeDialog({ mode, cluster, close, done, legacy }) {
               }
               onClick={submit}
             >
-              {removing
+              {upgrading
+                ? preview
+                  ? '确认转为增强成员'
+                  : '只读预检'
+                : finishing
+                ? '完成增强切换'
+                : removing
                 ? '解除纳管'
                 : preview
                 ? '确认纳管'
@@ -379,7 +452,7 @@ export const NativeList = observer(function NativeList({
           {error} <button onClick={() => refresh(v => v + 1)}>重试</button>
         </p>
       )}
-      {children(items, c => {
+      {children(items, (c, pendingUpgrade) => {
         const can = action => (c.actions ? c.actions.includes(action) : manage)
         const action = (key, icon, text, onClick = () => open(key, c)) => ({
           key,
@@ -400,7 +473,16 @@ export const NativeList = observer(function NativeList({
                 action('rotate', 'data', '更新凭据'),
               ]
             : []),
-          ...(can('delete') ? [action('remove', 'trash', '解除纳管')] : []),
+          ...(manage && c.actions?.includes('upgrade')
+            ? [
+                pendingUpgrade
+                  ? action('finish', 'cluster', '完成增强切换')
+                  : action('upgrade', 'cluster', '转为增强成员'),
+              ]
+            : []),
+          ...(!pendingUpgrade && can('delete')
+            ? [action('remove', 'trash', '解除纳管')]
+            : []),
         ]
       })}
     </>
