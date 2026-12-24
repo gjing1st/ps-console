@@ -24,19 +24,50 @@ import { Text } from 'components/Base'
 
 import { safeParseJSON } from 'utils'
 
+import ClusterStore from 'stores/cluster'
+import { visibleHistory } from 'utils/clusterContext'
 import Card from './Card'
 
 import styles from './index.scss'
 
 export default class History extends Component {
+  state = {}
+
+  componentDidMount() {
+    this.load()
+  }
+
+  componentWillUnmount() {
+    this.closed = true
+  }
+
+  load = async () => {
+    this.setState({ error: false })
+    try {
+      const store = new ClusterStore()
+      await store.fetchGrantedList({ limit: -1 })
+      if (!this.closed)
+        this.setState({ names: store.list.data.map(item => item.name) })
+    } catch (e) {
+      if (!this.closed) this.setState({ error: true })
+    }
+  }
+
   get histories() {
     const caches = safeParseJSON(localStorage.getItem('history-cache'), {})
-    return caches[globals.user.username] || []
+    return caches?.[globals.user.username] || []
   }
 
   render() {
     const { className } = this.props
-    const histories = this.histories
+    const { names, error } = this.state
+    if (error)
+      return <button onClick={this.load}>无法核对可访问集群，点击重试</button>
+    if (!names) return <span>正在核对访问记录…</span>
+    const histories = visibleHistory(
+      Array.isArray(this.histories) ? this.histories : [],
+      names
+    )
 
     if (isEmpty(histories) || !isArray(histories)) {
       return (

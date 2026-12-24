@@ -30,6 +30,7 @@ import ClusterTitle from 'components/Clusters/ClusterTitle'
 import React from 'react'
 import { getDomTitle, getLocalTime } from 'utils'
 
+import Status from './Status'
 import styles from './index.scss'
 
 export default class ClusterCard extends React.Component {
@@ -87,7 +88,14 @@ export default class ClusterCard extends React.Component {
         <Columns>
           <Column className="is-3">
             <ClusterTitle
-              cluster={data}
+              cluster={
+                data.isHost &&
+                data.description?.startsWith(
+                  'The description was created by KubeSphere automatically.'
+                )
+                  ? { ...data, description: '管理成员集群并同步平台资源' }
+                  : data
+              }
               onClick={this.handleClick}
               isExpired={isExpired}
             />
@@ -132,6 +140,7 @@ export default class ClusterCard extends React.Component {
             {this.renderMore(data)}
           </Column>
         </Columns>
+        <Status data={data} sync={this.props.sync} />
       </li>
     )
   }

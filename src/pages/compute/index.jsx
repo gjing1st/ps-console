@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, Redirect } from 'react-router-dom'
 import { Icon } from '@kube-design/components'
+import CenterPicker from 'components/Clusters/CenterPicker'
 import ClusterStore from 'stores/cluster'
 import NodeStore from 'stores/node'
 import NodeMonitoring from 'stores/monitoring/node'
@@ -112,7 +113,14 @@ export function shared(cache, key, load) {
   return item.promise
 }
 
-export function ComputeMenu({ cluster, base, section, admin, failed }) {
+export function ComputeMenu({
+  cluster,
+  base,
+  section,
+  admin,
+  failed,
+  unsupported,
+}) {
   const groups = admin ? adminGroups : memberGroups
   const activePage = parentOf(section)
   const current = groups.find(([, , keys]) => keys.includes(activePage))?.[0]
@@ -141,7 +149,11 @@ export function ComputeMenu({ cluster, base, section, admin, failed }) {
         )}
         {admin == null ? (
           <div role="status" className={styles.group}>
-            {failed ? '权限读取失败，请刷新' : '正在确认菜单权限…'}
+            {unsupported
+              ? '权限接口不兼容'
+              : failed
+              ? '权限读取失败，请刷新'
+              : '正在确认菜单权限…'}
           </div>
         ) : (
           groups.map(([label, icon, keys]) => {
@@ -192,7 +204,7 @@ export default function Compute({ match, history, location }) {
     store
       .fetchGrantedList({ limit: -1 })
       .then(() => {
-        if (active) setClusters(store.list.data.map(item => item.name))
+        if (active) setClusters(store.list.data.slice())
       })
       .catch(() => {
         if (active) setClusters([])
@@ -209,8 +221,14 @@ export default function Compute({ match, history, location }) {
         <button onClick={() => setRetry(retry + 1)}>重试</button>
       </div>
     )
-  const { cluster = clusters[0], section = 'overview' } = match.params
-  if (!clusters.includes(cluster) || !Object.keys(tabs).includes(section))
+  const names = clusters.map(c => c.name)
+  const host = clusters.find(c => c.isHost && c.isReady)?.name
+  const { cluster = host || names[0], section = 'overview' } = match.params
+  if (!match.params.cluster && !host && names.length > 1)
+    return <CenterPicker clusters={clusters} center="compute" />
+  if (!match.params.cluster && globals.app.isMultiCluster)
+    return <Redirect to={`/compute/${cluster}/overview`} />
+  if (!names.includes(cluster) || !Object.keys(tabs).includes(section))
     return (
       <div className={styles.empty}>
         <Link to="/compute">返回算力概览</Link>
@@ -222,12 +240,14 @@ export default function Compute({ match, history, location }) {
         cluster,
         globals.user?.username || globals.user?.name,
       ])}
-      {...{ clusters, cluster, section, history, location }}
+      clusters={names}
+      host={host}
+      {...{ cluster, section, history, location }}
     />
   )
 }
 
-function Center({ clusters, cluster, section, history, location }) {
+function Center({ clusters, host, cluster, section, history, location }) {
   const [project, setProject] = useState('')
   const { seconds, choose, tick } = useRefresh(cluster, section)
   const [refresh, setRefresh] = useState(0)
@@ -246,14 +266,18 @@ function Center({ clusters, cluster, section, history, location }) {
   // The role belongs to the active account and cluster, not the current tab.
   const revision = `${refresh}:${tick}`
   const access = useData(`${ai}/settings?view=access`, revision)
-  const role = access.data?.admin
+  const role =
+    typeof access.data?.admin === 'boolean' ? access.data.admin : undefined
+  const unsupported = !!access.url && !access.error && role === undefined
   const [lastRole, rememberRole] = useState()
   useEffect(() => {
     if (typeof role === 'boolean') rememberRole(role)
     else if (access.denied) rememberRole(undefined)
   }, [role, access.denied])
   // A previous role can keep navigation stable, never authorize a request.
-  const menuRole = role ?? (access.denied ? undefined : lastRole)
+  const menuRole = unsupported
+    ? undefined
+    : role ?? (access.denied ? undefined : lastRole)
   const needsSettings =
     section === 'tasks' ||
     personal[section] ||
@@ -434,6 +458,7 @@ function Center({ clusters, cluster, section, history, location }) {
       <ComputeMenu
         admin={menuRole}
         failed={!!access.error}
+        unsupported={unsupported}
         {...{ cluster, base, section }}
       />
       <div data-compute-content="true" className={styles.content}>
@@ -503,7 +528,21 @@ function Center({ clusters, cluster, section, history, location }) {
             ))}
           </div>
         )}
-        {blocked ? (
+        {unsupported && (
+          <section role="status">
+            <h3>当前集群未返回算力菜单权限</h3>
+            <p>
+              {cluster}{' '}
+              的接口缺少权限标识，无法确认管理员权限。请升级成员平台或切换集群。
+            </p>
+            {host && host !== cluster && (
+              <Link to={`/compute/${host}/overview`}>
+                查看主集群 {host} 的算力概览 →
+              </Link>
+            )}
+          </section>
+        )}
+        {blocked && unsupported ? null : blocked ? (
           <section>
             {access.error ||
               (role == null

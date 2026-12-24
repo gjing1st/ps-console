@@ -36,6 +36,11 @@ export default class Dashboard extends React.Component {
     this.cluster.fetchVersion(this.props.match.params)
   }
 
+  componentDidUpdate(prev) {
+    if (prev.match.params.cluster !== this.props.match.params.cluster)
+      this.cluster.fetchVersion(this.props.match.params)
+  }
+
   get cluster() {
     return this.props.clusterStore
   }
@@ -52,11 +57,18 @@ export default class Dashboard extends React.Component {
           size="large"
           noStatus
         />
-        <ClusterSummary cluster={match.params.cluster} />
+        <ClusterSummary
+          cluster={match.params.cluster}
+          version={detail.kubernetesVersion || this.cluster.version}
+        />
         <Columns>
           <Column>
             {globals.app.isMultiCluster && (
-              <ClusterInfo cluster={detail} version={this.cluster.version} />
+              <ClusterInfo
+                productVersion={this.cluster.productVersion}
+                cluster={detail}
+                version={this.cluster.version}
+              />
             )}
             <ServiceComponents cluster={match.params.cluster} />
             {globals.app.isPlatformAdmin && (

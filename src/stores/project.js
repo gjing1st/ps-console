@@ -87,6 +87,8 @@ export default class ProjectStore extends Base {
     namespace,
     more,
     type,
+    onListError,
+    isCurrent,
     ...params
   } = {}) {
     this.list.isLoading = true
@@ -106,10 +108,12 @@ export default class ProjectStore extends Base {
         this.getResourceUrl({ cluster, workspace, namespace }),
         withTypeSelectParams(params, type)
       )
-      .catch(() => {
+      .catch(error => {
+        if (onListError) onListError(error)
         return {}
       })
 
+    if (isCurrent && !isCurrent()) return []
     const data = get(result, 'items', []).map(item => ({
       cluster,
       ...this.mapper(item),

@@ -1,0 +1,126 @@
+.picker {
+  max-width: 1060px;
+  padding: 0 28px;
+  margin: clamp(36px, 8vh, 92px) auto;
+  color: #242e42;
+  header,
+  .title,
+  footer {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  header {
+    margin-bottom: 24px;
+    flex-wrap: wrap;
+  }
+  .mark {
+    background: #242e42;
+    width: 52px;
+    height: 52px;
+    display: grid;
+    place-items: center;
+    border-radius: 12px;
+  }
+  h1 {
+    font-size: 22px;
+    line-height: 30px;
+    font-weight: 600;
+  }
+  p,
+  dt,
+  small {
+    color: #64758b;
+    font-size: 13px;
+    line-height: 22px;
+  }
+  input {
+    margin-left: auto;
+    border-radius: 6px;
+    border: 1px solid #c7d3e3;
+    padding: 10px 14px;
+    width: 260px;
+  }
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
+    gap: 22px;
+  }
+  .card {
+    background: white;
+    box-shadow: 0 4px 14px rgba(36, 46, 66, 0.065);
+    border-radius: 12px;
+    border: 1px solid #dfe7ef;
+    color: inherit;
+    padding: 24px 26px 16px;
+    transition: border-color 0.2s, box-shadow 0.2s;
+    &:hover,
+    &:focus-visible {
+      border-color: #38aa89;
+      box-shadow: 0 5px 18px rgba(0, 120, 86, 0.13);
+    }
+  }
+  h2 {
+    font-size: 19px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+    min-width: 0;
+  }
+  .title span:last-child {
+    background: #edf3fa;
+    color: #455a76;
+    padding: 3px 9px;
+    border-radius: 5px;
+    white-space: nowrap;
+    margin-left: auto;
+    font-size: 12px;
+  }
+  dl {
+    display: grid;
+    grid-template-columns: 1fr 1.25fr 1fr;
+    gap: 10px;
+    margin: 24px 0;
+  }
+  dd {
+    font-weight: 600;
+    font-size: 15px;
+    margin: 5px 0 0;
+    overflow-wrap: anywhere;
+  }
+  dd[data-ready] {
+    color: #b15f13;
+  }
+  dd[data-ready='true'] {
+    color: #007856;
+  }
+  dd[data-ready]::before {
+    content: '';
+    display: inline-block;
+    background: currentColor;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    margin-right: 6px;
+    vertical-align: 2px;
+  }
+  footer {
+    border-top: 1px solid #edf1f5;
+    padding-top: 14px;
+    justify-content: space-between;
+    font-weight: 600;
+    color: #007856;
+    font-size: 14px;
+  }
+  footer span:last-child {
+    font-size: 20px;
+  }
+  @media (max-width: 550px) {
+    padding: 0 14px;
+    .card {
+      padding: 18px;
+    }
+    input {
+      width: 100%;
+    }
+  }
+}

@@ -20,6 +20,8 @@ import { get, pick, set } from 'lodash'
 import { inject, observer, Provider } from 'mobx-react'
 import React, { Component } from 'react'
 
+import { Link } from 'react-router-dom'
+import { clusterIssue } from 'utils/clusterContext'
 import ClusterStore from 'stores/cluster'
 
 import { renderRoutes } from 'utils/router.config'
@@ -33,7 +35,8 @@ export default class App extends Component {
   }
 
   state = {
-    fetchFin: false,
+    target: null,
+    error: null,
   }
 
   componentDidMount() {
@@ -46,30 +49,47 @@ export default class App extends Component {
     }
   }
 
+  componentWillUnmount() {
+    this.store = null
+  }
+
   async init(params) {
-    this.store.initializing = true
-    if (params.cluster) {
-      await Promise.all([
-        this.store.fetchDetail({ name: params.cluster }),
-        this.props.rootStore.getRules({ cluster: params.cluster }),
-      ])
-
-      if (this.store.detail.isReady) {
-        await this.store.fetchProjects({ cluster: params.cluster })
+    const store = new ClusterStore()
+    this.store = store
+    const name = params.cluster
+    this.setState({ target: name, error: null })
+    try {
+      if (!name) return
+      const detail = await store.fetchDetail({ name, strict: true })
+      if (store !== this.store) return
+      if (
+        !detail.isReady &&
+        detail.conditions?.Ready?.status &&
+        !detail.kkName &&
+        (detail.connectionType !== 'proxy' || detail._originData?.status?.uid)
+      ) {
+        this.setState({
+          error: '集群连接异常，请检查 API 地址、网络和 kubeconfig 有效期',
+        })
+        return
       }
-
-      set(globals, `clusterConfig.${params.cluster}`, this.store.detail.configz)
-
-      if (get(this.store.detail.configz, 'ksVersion') === '') {
-        set(globals, `need_rebuild_${this.cluster}_nav`, true)
-      }
-
-      globals.app.cacheHistory(this.props.match.url, {
-        type: 'Cluster',
-        ...pick(this.store.detail, ['name', 'aliasName', 'group', 'isHost']),
-      })
+      await this.props.rootStore.getRules({ cluster: name })
+      if (store !== this.store) return
+      if (detail.isReady) await store.fetchProjects({ cluster: name })
+      if (store !== this.store) return
+      set(globals, `clusterConfig.${name}`, detail.configz)
+      if (get(detail.configz, 'ksVersion') === '')
+        set(globals, `need_rebuild_${name}_nav`, true)
+      if (detail.isReady)
+        globals.app.cacheHistory(this.props.match.url, {
+          type: 'Cluster',
+          ...pick(detail, ['name', 'aliasName', 'group', 'isHost']),
+        })
+    } catch (e) {
+      if (this.store === store) this.setState({ error: clusterIssue(e) })
+    } finally {
+      if (this.store === store) store.initializing = false
     }
-    this.store.initializing = false
   }
 
   get cluster() {
@@ -79,10 +99,32 @@ export default class App extends Component {
   render() {
     const { initializing } = this.store
 
-    if (initializing) {
+    if (initializing || this.state.target !== this.cluster) {
       return <Loading className="ks-page-loading" />
     }
 
+    if (this.state.error)
+      return (
+        <section
+          role="alert"
+          style={{
+            padding: 32,
+            background: '#fff',
+            margin: 24,
+            borderRadius: 8,
+          }}
+        >
+          <h2>无法打开集群 {this.cluster}</h2>
+          <p style={{ margin: '12px 0' }}>{this.state.error}</p>
+          <Link to="/clusters">返回集群列表</Link>
+          <button
+            style={{ marginLeft: 20 }}
+            onClick={() => this.init(this.props.match.params)}
+          >
+            重新检测
+          </button>
+        </section>
+      )
     return (
       <Provider clusterStore={this.store}>
         {renderRoutes(this.props.route.routes)}

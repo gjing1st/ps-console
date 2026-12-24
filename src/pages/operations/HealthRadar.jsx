@@ -6,9 +6,9 @@ import styles from './index.scss'
 
 export function axesFor(health, monitor) {
   const axes = [
-    ['nodes', '节点就绪', 'nodes'],
-    ['pods', 'Pod 就绪', 'pods'],
-    ['components', '系统组件就绪', 'overview'],
+    ['nodes', '节点就绪', 'diagnostics?scope=all'],
+    ['pods', 'Pod 就绪', 'pods?scope=active'],
+    ['components', '系统组件就绪', 'components'],
   ].map(([key, label, page]) => {
     const pair = health?.[key]
     const rate = pair?.total > 0 ? pair.ready / pair.total : null
@@ -130,7 +130,15 @@ export default function HealthRadar({ health, monitor, cluster }) {
             >
               <span>{a.label}</span>
               <small>{a.detail}</small>
-              <b className={a.alert ? styles.warn : styles.good}>
+              <b
+                className={
+                  a.rate === null
+                    ? undefined
+                    : a.alert
+                    ? styles.warn
+                    : styles.good
+                }
+              >
                 {percent(a.rate)}
               </b>
               →

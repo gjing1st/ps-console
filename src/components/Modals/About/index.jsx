@@ -18,6 +18,8 @@
 // Modified for Panshu branding on 2026-12-07.
 
 import React, { Component } from 'react'
+import { CopyToClipboard } from 'react-copy-to-clipboard'
+import { buildInfo } from 'utils/release'
 import PropTypes from 'prop-types'
 
 import { Modal } from 'components/Base'
@@ -35,9 +37,11 @@ export default class AboutModal extends Component {
     onCancel() {},
   }
 
+  state = { copied: false }
+
   render() {
     const { reposUrl, sourceUrl } = globals.config
-    const { ksVersion } = globals.ksConfig
+    const rows = buildInfo(globals.ksConfig || {})
     return (
       <Modal
         bodyClassName={styles.body}
@@ -52,9 +56,22 @@ export default class AboutModal extends Component {
             <img src="/assets/panshu-logo.svg" alt="磐枢 Panshu" />
           </div>
           <p>{t('KS_DESCRIPTION')}</p>
-          <strong>
-            {globals.config.title} {t('VERSION')} : {ksVersion}
-          </strong>
+          <dl className={styles.versions}>
+            {rows.map(([key, value]) => (
+              <div key={key}>
+                <dt>{key}</dt>
+                <dd>{value}</dd>
+              </div>
+            ))}
+          </dl>
+          <CopyToClipboard
+            text={rows.map(row => row.join('  ')).join('\n')}
+            onCopy={(_, copied) => this.setState({ copied })}
+          >
+            <button type="button">
+              {this.state.copied ? '已复制版本信息' : '复制版本信息'}
+            </button>
+          </CopyToClipboard>
         </div>
 
         <div className={styles.links}>

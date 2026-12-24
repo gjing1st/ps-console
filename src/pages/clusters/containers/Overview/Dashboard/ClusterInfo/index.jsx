@@ -16,8 +16,8 @@
  * along with KubeSphere Console.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+import { release } from 'utils/release'
 import React, { Component } from 'react'
-import { get } from 'lodash'
 import { inject } from 'mobx-react'
 import { Panel, Text } from 'components/Base'
 
@@ -41,8 +41,8 @@ export default class ClusterInfo extends Component {
             description={t('KUBERNETES_VERSION')}
           />
           <Text
-            title={get(cluster, 'configz.ksVersion', '-')}
-            description={t('KUBESPHERE_VERSION')}
+            title={release(this.props.productVersion)}
+            description="集群磐枢版本"
           />
           <Text
             title={

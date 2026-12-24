@@ -24,8 +24,10 @@ RUN mkdir -p /out/server && \
     sed -i 's|sourceUrl: ""|sourceUrl: /public/panshu-console-source.tar.gz|' /out/server/config.yaml
 
 FROM ${NODE_IMAGE}
+ARG PANSHU_VERSION
+ENV PANSHU_CONSOLE_VERSION=${PANSHU_VERSION}
 LABEL org.opencontainers.image.title="Panshu Console" \
-      org.opencontainers.image.version="1.0.0" \
+      org.opencontainers.image.version="${PANSHU_VERSION}" \
       org.opencontainers.image.licenses="AGPL-3.0-or-later"
 RUN adduser -D -g kubesphere -u 1002 kubesphere && \
     mkdir -p /opt/kubesphere/console && \

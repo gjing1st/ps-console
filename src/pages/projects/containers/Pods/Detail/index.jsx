@@ -23,6 +23,7 @@ import { Loading } from '@kube-design/components'
 
 import { getDisplayName, getLocalTime, showNameAndAlias } from 'utils'
 import { trigger } from 'utils/action'
+import { copyToClipboard } from 'utils/dom'
 import PodStore from 'stores/pod'
 
 import DetailPage from 'projects/containers/Base/Detail'
@@ -77,15 +78,41 @@ export default class PodDetail extends React.Component {
 
   getOperations = () => [
     {
+      key: 'copySummary',
+      icon: 'copy',
+      text: '复制 Pod 排查摘要',
+      action: 'view',
+      onClick: () => {
+        const { cluster, namespace, podName } = this.props.match.params
+        copyToClipboard(
+          [
+            cluster,
+            namespace,
+            podName,
+            this.store.detail._originData?.status?.phase || '状态未知',
+            new Date().toISOString(),
+          ].join(' / ')
+        )
+      },
+    },
+    {
       key: 'diagnosis',
       icon: 'monitor',
       text: 'Pod 诊断',
       action: 'view',
       onClick: () => {
-        const { cluster, namespace, podName } = this.props.match.params
-        this.routing.push(
-          `/operations/${cluster}/pods?pod=${namespace}/${podName}`
-        )
+        const {
+          cluster,
+          namespace,
+          podName,
+          workspace,
+        } = this.props.match.params
+        const params = new URLSearchParams({ pod: `${namespace}/${podName}` })
+        if (workspace) params.set('workspace', workspace)
+        const uid =
+          this.store.detail.uid || this.store.detail._originData?.metadata?.uid
+        if (uid) params.set('uid', uid)
+        this.routing.push(`/operations/${cluster}/pods?${params}`)
       },
     },
     {

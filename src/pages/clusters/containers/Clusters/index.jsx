@@ -79,7 +79,30 @@ class Clusters extends React.Component {
     })
   }
 
+  componentWillUnmount() {
+    this.pendingSync = null
+  }
+
   fetchHostData = (params = {}) => {
+    if (this.isOperation) {
+      const current = {}
+      this.pendingSync = current
+      request
+        .get(
+          'apis/types.kubefed.io/v1beta2/federatednotificationmanagers/notification-manager',
+          {},
+          {},
+          () => null
+        )
+        .then(value => {
+          if (this.pendingSync === current)
+            this.setState({
+              sync: value?.status
+                ? { generation: value.metadata.generation, ...value.status }
+                : null,
+            })
+        })
+    }
     this.hostStore.fetchListByUser({
       ...params,
       labelSelector: 'cluster-role.kubesphere.io/host=',
@@ -99,7 +122,7 @@ class Clusters extends React.Component {
   }
 
   handleRefresh = () => {
-    this.fetchData({ page: 1 })
+    this.handleSearch({ ...this.state.filters, page: 1 })
   }
 
   handleSearch = params => {
@@ -225,6 +248,7 @@ class Clusters extends React.Component {
               <ClusterCard
                 key={item.name}
                 data={item}
+                sync={this.isOperation ? this.state.sync : undefined}
                 onEnter={this.enterCluster}
                 isOperation={this.isOperation}
                 itemActions={this.getItemActions(item)}
@@ -242,6 +266,7 @@ class Clusters extends React.Component {
               <ClusterCard
                 key={item.name}
                 data={item}
+                sync={this.isOperation ? this.state.sync : undefined}
                 onEnter={this.enterCluster}
                 isOperation={this.isOperation}
                 itemActions={this.getItemActions(item)}

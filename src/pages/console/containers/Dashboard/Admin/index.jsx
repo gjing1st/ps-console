@@ -16,6 +16,7 @@
  * along with KubeSphere Console.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+import { release } from 'utils/release'
 import React from 'react'
 import { inject, observer } from 'mobx-react'
 import { get } from 'lodash'
@@ -57,15 +58,12 @@ export default class AdminDashboard extends React.Component {
       this.monitorStore.data,
       `${MetricTypes.cluster_count}.data.result[0].value[1]`
     )
-    const version = get(globals, 'ksConfig.ksVersion', '')
+    const version = release(globals.ksConfig?.productVersion)
     return (
       <Loading spinning={isLoading}>
         <>
           <Panel className={styles.info} title={t('PLATFORM_INFORMATION')}>
-            <Text
-              title={version.replace('v', '')}
-              description={t('PLATFORM_VERSION')}
-            />
+            <Text title={version} description={t('PLATFORM_VERSION')} />
             {globals.app.isMultiCluster ? (
               <Text
                 title={clusterCount}

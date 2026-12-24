@@ -291,6 +291,10 @@ const getKSConfig = async token => {
   ])
   return {
     ...config,
+    productVersion: get(version, 'productVersion'),
+    consoleVersion: process.env.PANSHU_CONSOLE_VERSION,
+    apiCommit: get(version, 'gitCommit'),
+    apiBuildDate: get(version, 'buildDate'),
     ksVersion: get(version, 'gitVersion') || get(config, 'ksVersion'),
     k8sVersion: get(version, 'kubernetes.gitVersion'),
   }

@@ -20,14 +20,17 @@ import { Avatar, Status } from 'components/Base'
 import Banner from 'components/Cards/Banner'
 import withList, { ListPage } from 'components/HOCs/withList'
 import Table from 'components/Tables/List'
-import { get, omit } from 'lodash'
+import { federationNamespace } from 'utils/clusterContext'
+import { projectSample, requestFailure } from 'utils/metricStatus'
+import { omit } from 'lodash'
 import React from 'react'
+import { Link } from 'react-router-dom'
 import ProjectMonitorStore from 'stores/monitoring/project'
 
 import ProjectStore from 'stores/project'
 
 import { getDisplayNameNew, showNameAndAlias } from 'utils'
-import { getSuitableValue, getValueByUnit } from 'utils/monitoring'
+import { getSuitableValue } from 'utils/monitoring'
 
 const MetricTypes = {
   cpu: 'namespace_cpu_usage',
@@ -41,9 +44,19 @@ const MetricTypes = {
   module: 'projects',
 })
 export default class Projects extends React.Component {
-  monitoringStore = new ProjectMonitorStore()
+  state = { metrics: {} }
 
-  showAction = record => !record.isFedManaged
+  generation = 0
+
+  monitorRequest = 0
+
+  componentWillUnmount() {
+    this.generation++
+    this.monitorRequest++
+  }
+
+  showAction = record =>
+    !record.isFedManaged && record.name !== federationNamespace
 
   get itemActions() {
     const { trigger, routing, name } = this.props
@@ -156,27 +169,133 @@ export default class Projects extends React.Component {
     this.type = params.type
 
     const { store } = this.props
-    silent && (store.list.silent = true)
-    await store.fetchList({
-      ...this.props.match.params,
-      ...params,
+    const generation = ++this.generation
+    const isCurrent = () => generation === this.generation
+    this.monitorRequest++
+    store.list.silent = Boolean(silent)
+    this.setState({
+      listError: null,
+      monitoring: true,
+      monitorError: null,
+      ...(silent ? {} : { metrics: {}, sampled: false }),
     })
-    await this.monitoringStore.fetchMetrics({
-      ...this.props.match.params,
-      resources: store.list.data.map(item => item.name),
+    let listError
+    try {
+      const rows = await store.fetchList({
+        ...this.props.match.params,
+        ...params,
+        isCurrent,
+        onListError: err => {
+          listError = requestFailure(err)
+        },
+      })
+      if (!isCurrent()) return
+      if (listError || !rows.length) {
+        this.setState({ listError, monitoring: false, metrics: {} })
+        return
+      }
+      this.loadMonitor()
+    } finally {
+      if (isCurrent()) store.list.silent = false
+    }
+  }
+
+  loadMonitor = async () => {
+    const id = ++this.monitorRequest
+    const names = this.props.store.list.data.map(row => row.name)
+    if (!names.length) return
+    const store = new ProjectMonitorStore({ cluster: this.cluster })
+    const params = store.getParams({
+      resources: names,
       metrics: Object.values(MetricTypes),
       last: true,
     })
-    store.list.silent = false
+    this.setState({ monitoring: true, monitorError: null })
+    try {
+      // Read raw samples so missing data never passes through fillEmptyMetrics.
+      const response = await request.get(
+        store.getApi({}),
+        params,
+        {},
+        (err, detail) => Promise.reject(detail || err)
+      )
+      if (id !== this.monitorRequest) return
+      if (!response || response.error || response.status === 'error')
+        throw response
+      this.setState({
+        metrics: store.getResult(response),
+        monitoring: false,
+        sampled: true,
+      })
+    } catch (err) {
+      if (id !== this.monitorRequest) return
+      const monitorError = requestFailure(err)
+      this.setState({
+        monitorError,
+        monitoring: false,
+        ...(monitorError === '无权查看' ? { metrics: {} } : {}),
+      })
+    }
   }
 
-  getLastValue = (record, type, unit) => {
-    const metricsData = this.monitoringStore.data
-    const result = get(metricsData, `${type}.data.result`) || []
-    const metrics = result.find(
-      item => get(item, 'metric.namespace') === record.name
+  renderSample = (record, key, unit) => {
+    const { metrics, monitoring, monitorError, sampled } = this.state
+    const sample = projectSample(metrics, key, record.name)
+    if (sample.message)
+      return (
+        <span>
+          {monitoring && !sampled
+            ? '加载中…'
+            : `— ${monitorError || sample.message}`}
+        </span>
+      )
+    const value = unit ? getSuitableValue(sample.value, unit) : sample.value
+    const time = sample.time
+      ? new Date(sample.time * 1000).toLocaleString()
+      : ''
+    return monitorError ? (
+      <span style={{ color: '#788695' }}>
+        {value} · 更新失败 {time}
+      </span>
+    ) : (
+      <span title={time}>{value}</span>
     )
-    return getValueByUnit(get(metrics, 'value[1]', 0), unit)
+  }
+
+  renderEmpty = () => {
+    const { listError } = this.state
+    if (listError)
+      return listError === '无权查看' ? (
+        '无权查看项目，请联系集群管理员申请项目查看权限。'
+      ) : (
+        <button onClick={() => this.getData(this.query)}>
+          项目读取失败，点击重试
+        </button>
+      )
+    if (
+      this.props.tableProps.keyword ||
+      Object.keys(this.props.tableProps.filters || {}).some(
+        key => !['type', 'cluster'].includes(key)
+      )
+    )
+      return (
+        <button onClick={() => this.handleTabChange(this.type)}>
+          无匹配的项目，清除筛选
+        </button>
+      )
+    if (this.type === 'system') return '暂无系统项目'
+    const workspace = globals.app.workspaces?.find(name =>
+      globals.app
+        .getActions({ workspace: name, module: 'projects' })
+        .includes('create')
+    )
+    return workspace ? (
+      <Link to={`/workspaces/${workspace}/projects`}>
+        暂无可见项目，前往企业空间 {workspace} 创建项目 →
+      </Link>
+    ) : (
+      '暂无可见项目，请联系企业空间管理员创建项目或申请加入。'
+    )
   }
 
   getColumns = () => {
@@ -220,29 +339,20 @@ export default class Projects extends React.Component {
         title: t('CPU_USAGE'),
         key: 'namespace_cpu_usage',
         isHideable: true,
-        render: record =>
-          getSuitableValue(
-            this.getLastValue(record, MetricTypes.cpu),
-            'cpu',
-            '-'
-          ),
+        render: record => this.renderSample(record, MetricTypes.cpu, 'cpu'),
       },
       {
         title: t('MEMORY_USAGE'),
         key: 'namespace_memory_usage_wo_cache',
         isHideable: true,
         render: record =>
-          getSuitableValue(
-            this.getLastValue(record, MetricTypes.memory),
-            'memory',
-            '-'
-          ),
+          this.renderSample(record, MetricTypes.memory, 'memory'),
       },
       {
         title: t('POD_PL'),
         key: 'namespace_pod_count',
         isHideable: true,
-        render: record => this.getLastValue(record, MetricTypes.pod),
+        render: record => this.renderSample(record, MetricTypes.pod),
       },
     ]
   }
@@ -255,19 +365,35 @@ export default class Projects extends React.Component {
 
   render() {
     const { bannerProps, tableProps } = this.props
-    const isLoadingMonitor = this.monitoringStore.isLoading
+    const { metrics, monitorError, monitoring } = this.state
+    const partial = Object.values(metrics).some(
+      row => row?.error || row?.status === 'error'
+    )
     return (
       <ListPage {...this.props} getData={this.getData} module="namespaces">
         <Banner {...bannerProps} tabs={this.tabs} />
+        {!monitoring && (monitorError || partial) && (
+          <div className="margin-b12" role="status">
+            {monitorError === '无权查看' ? (
+              '无权查看监控指标，请联系管理员申请监控查看权限。'
+            ) : (
+              <>
+                部分监控查询失败，项目列表仍可使用。{' '}
+                <button onClick={this.loadMonitor}>重试监控</button>
+              </>
+            )}
+          </div>
+        )}
         <Table
           {...tableProps}
+          alwaysUpdate
           className={'table-2-6 table-4-3'}
           itemActions={this.itemActions}
           tableActions={this.tableActions}
           columns={this.getColumns()}
           columnSearch={this.columnSearch}
-          isLoading={tableProps.isLoading || isLoadingMonitor}
-          // searchType="name"
+          showEmpty={false}
+          emptyText={this.renderEmpty()}
         />
       </ListPage>
     )

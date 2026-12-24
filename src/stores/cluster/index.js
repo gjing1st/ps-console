@@ -45,6 +45,9 @@ export default class ClusterStore extends Base {
   @observable
   version = ''
 
+  @observable
+  productVersion = ''
+
   module = 'clusters'
 
   @observable
@@ -200,7 +203,7 @@ export default class ClusterStore extends Base {
   }
 
   @action
-  async fetchDetail({ redirect = true, ...params } = {}) {
+  async fetchDetail({ redirect = true, strict = false, ...params } = {}) {
     this.isLoading = true
 
     let detail
@@ -211,7 +214,8 @@ export default class ClusterStore extends Base {
         `${this.getResourceUrl(params)}/${params.name}`,
         null,
         null,
-        (_, err) => {
+        (cause, err) => {
+          if (strict) return Promise.reject(err || cause)
           if (redirect) {
             if (err.reason === 'Not Found') {
               global.navigateTo('/404')
@@ -219,6 +223,8 @@ export default class ClusterStore extends Base {
           }
         }
       )
+      if (strict && result?.metadata?.name !== params.name)
+        throw new Error('Invalid cluster response')
       detail = { ...params, ...this.mapper(result) }
     }
 
@@ -305,11 +311,16 @@ export default class ClusterStore extends Base {
 
   @action
   async fetchVersion({ cluster }) {
-    const result = await request.get(
-      `kapis/clusters/${cluster}/version`.replace('/clusters/default', '')
-    )
-
-    this.version = get(result, 'kubernetes.gitVersion')
+    const generation = (this.versionRequest || 0) + 1
+    this.versionRequest = generation
+    this.version = ''
+    this.productVersion = ''
+    const result = await request
+      .get(`kapis/clusters/${cluster}/version`.replace('/clusters/default', ''))
+      .catch(() => null)
+    if (generation !== this.versionRequest) return
+    this.version = get(result, 'kubernetes.gitVersion', '')
+    this.productVersion = get(result, 'productVersion', '')
   }
 
   @action

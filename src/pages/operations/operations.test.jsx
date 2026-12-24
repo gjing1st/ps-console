@@ -2,7 +2,7 @@ import React from 'react'
 import { render, unmountComponentAtNode } from 'react-dom'
 import { act } from 'react-dom/test-utils'
 import { MemoryRouter, Route } from 'react-router-dom'
-import Operations from './index'
+import Operations, { ClusterSummary } from './index'
 import { submitMaintenance, series, suggestions } from './model'
 
 jest.mock('utils/events', () => ({ eventKeys: {} }))
@@ -127,6 +127,11 @@ test('operations routes display real report fields and current pod evidence', as
       ['risks', '磁盘趋势样本不足'],
       ['reports', '巡检快照'],
       ['inspection', '导出完整报告'],
+      ['inspection?scope=basic', '导出基础检查'],
+      ['pods?scope=unready', 'Pod 列表 · 1'],
+      ['pods?scope=terminating', 'Pod 列表 · 0'],
+      ['diagnostics?scope=cordoned', '没有匹配的节点'],
+      ['pods?pod=dev/test&uid=old', '原 Pod 已不存在'],
       ['nodes?node=a', '排空节点'],
       ['pods?pod=dev/test', '检查污点'],
       ['resources', '节点容量'],
@@ -148,9 +153,56 @@ test('operations routes display real report fields and current pod evidence', as
         await new Promise(resolve => setTimeout(resolve, 35))
       })
       expect(root.textContent).toContain(value)
+      if (route === 'overview') {
+        expect(root.textContent).toContain('未发现组件样本')
+        expect(root.textContent).not.toContain('0 组未完全就绪')
+      }
     }
   } finally {
     unmountComponentAtNode(root)
     root.remove()
+  }
+})
+
+test('embedded dashboard keeps counts and links when monitoring is unavailable', async () => {
+  const root = document.createElement('div')
+  request.get.mockImplementation(async url => {
+    if (!url.endsWith('/operations'))
+      throw Object.assign(new Error('forbidden'), { status: 403 })
+    return {
+      time: new Date(),
+      nodes: [],
+      pods: [],
+      items: [],
+      components: {},
+      health: { pods: { ready: 2, total: 3 }, terminating: 4, failed: 806 },
+    }
+  })
+  await act(async () => {
+    render(
+      <MemoryRouter>
+        <ClusterSummary cluster="west" version="v1.30.0" />
+      </MemoryRouter>,
+      root
+    )
+  })
+  try {
+    expect(request.get).toHaveBeenCalledWith(
+      expect.stringMatching(/operations$/),
+      expect.objectContaining({ summary: true, full: false }),
+      expect.anything(),
+      expect.anything()
+    )
+    const value = path =>
+      root.querySelector(`a[href="/operations/west/${path}"] strong`)
+        .textContent
+    expect(value('pods?scope=active')).toBe('2 / 3')
+    expect(value('pods?scope=unready')).toBe('1')
+    expect(value('pods?scope=terminating')).toBe('4')
+    expect(value('issues?filter=failed')).toBe('806')
+    expect(root.textContent).toContain('无权查看')
+    expect(root.textContent).toContain('暂无样本')
+  } finally {
+    unmountComponentAtNode(root)
   }
 })

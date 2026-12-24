@@ -177,10 +177,19 @@ export default class Initializing extends Component {
         <div className={styles.title}>
           <Loading size={28} />
           <Text
-            title={t('WAIT_FOR_CLUSTER')}
-            description={t('WAIT_FOR_CLUSTER_DESC')}
+            title={
+              connectionType === 'proxy'
+                ? t('WAIT_FOR_CLUSTER')
+                : '正在检查集群连接'
+            }
+            description={
+              connectionType === 'proxy'
+                ? t('WAIT_FOR_CLUSTER_DESC')
+                : '正在等待首次连接结果，请稍后刷新。'
+            }
           />
         </div>
+        <a href="/clusters">返回集群列表</a>
         {connectionType === 'proxy' && (
           <div className={styles.content}>
             <div className={styles.card}>

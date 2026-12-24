@@ -424,12 +424,15 @@ export default class GlobalValue {
   }
 
   cacheHistory(url, obj) {
-    let histories = safeParseJSON(localStorage.getItem('history-cache'), {})
-    histories = histories[globals.user.username] || []
+    const caches =
+      safeParseJSON(localStorage.getItem('history-cache'), {}) || {}
+    let histories = caches[globals.user.username]
+    if (!Array.isArray(histories)) histories = []
     histories = histories.filter(item => item.url !== url)
     localStorage.setItem(
       'history-cache',
       JSON.stringify({
+        ...caches,
         [globals.user.username]: [{ url, ...obj }, ...histories].slice(0, 8),
       })
     )

@@ -1,6 +1,21 @@
 @import '~scss/variables';
 @import '~scss/mixins';
 
+.versions {
+  margin: 12px 0;
+  div {
+    display: flex;
+    line-height: 26px;
+  }
+  dt {
+    width: 128px;
+    color: #526579;
+  }
+  dd {
+    font-weight: 600;
+  }
+}
+
 .body {
   background: $white;
   padding: 0;

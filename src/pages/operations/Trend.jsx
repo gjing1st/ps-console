@@ -6,7 +6,7 @@ function timeText(t) {
   return new Date(t * 1000).toLocaleTimeString('zh-CN', { hour12: false })
 }
 
-export default function Trend({ resource, data, hours, embedded }) {
+export default function Trend({ resource, data, hours, embedded, error }) {
   const [key, label, used, total] = resource
   const points = historyPoints(data, used, total)
   const last = points[points.length - 1]
@@ -134,7 +134,9 @@ export default function Trend({ resource, data, hours, embedded }) {
           </div>
         </>
       ) : (
-        <small>{data ? '暂无完整用量和容量数据' : '正在读取监控数据…'}</small>
+        <small>
+          {error || (data ? '未采集完整用量和容量数据' : '正在读取监控数据…')}
+        </small>
       )}
     </div>
   )

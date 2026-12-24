@@ -24,6 +24,8 @@ import { toJS } from 'mobx'
 
 import { ICON_TYPES } from 'utils/constants'
 import { startAutoRefresh, stopAutoRefresh } from 'utils/monitoring'
+import { Link } from 'react-router-dom'
+import { metricNumber } from 'utils/metricStatus'
 import OverviewStore from 'stores/overview'
 import ProjectMonitorStore from 'stores/monitoring/project'
 
@@ -133,7 +135,7 @@ class ResourceUsage extends React.Component {
         metrics: APP_RESOURCE_METRIC_TYPES,
         step: `${Math.floor(range / 10)}s`,
         times: 10,
-        fillZero: true,
+        fillZero: false,
         ...params,
         autoRefresh: false,
       })
@@ -143,7 +145,7 @@ class ResourceUsage extends React.Component {
         metrics: PHYSICAL_RESOURCE_METRIC_TYPES,
         step: `${Math.floor(range / 40)}s`,
         times: 40,
-        fillZero: true,
+        fillZero: false,
         ...params,
         autoRefresh: false,
       })
@@ -213,7 +215,7 @@ class ResourceUsage extends React.Component {
         name: 'PERSISTENT_VOLUME_CLAIM',
         routeName: 'volumes',
         num:
-          used.persistentvolumeclaims || used['count/persistentvolumeclaims'],
+          used.persistentvolumeclaims ?? used['count/persistentvolumeclaims'],
         warnNum: status['persistent-volume-claims'],
         metric: 'namespace_pvc_count',
       },
@@ -248,6 +250,53 @@ class ResourceUsage extends React.Component {
     })
   }
 
+  renderSetup(resources) {
+    const workloads = resources.filter(r =>
+      [
+        'pods',
+        'deployments',
+        'statefulsets',
+        'daemonsets',
+        'jobs',
+        'cronjobs',
+      ].includes(r.key)
+    )
+    if (!workloads.every(r => metricNumber(r.num) === 0)) return null
+    const { cluster, namespace } = this.props.match.params
+    const workspace = this.props.match.params.workspace || this.props.workspace
+    const base = workspace
+      ? `/${workspace}/clusters/${cluster}/projects/${namespace}`
+      : `/clusters/${cluster}`
+    const target = module =>
+      `${base}/${module}${workspace ? '' : `?namespace=${namespace}`}`
+    const actions = module =>
+      globals.app.getActions({
+        cluster,
+        project: workspace ? namespace : undefined,
+        workspace,
+        module,
+      })
+    const volumes = metricNumber(resources.find(r => r.key === 'volumes')?.num)
+    return (
+      <div className="margin-b12" role="status">
+        当前项目暂无工作负载。
+        {volumes > 0 && (
+          <>
+            已有关联存储声明 {volumes} 个。
+            {actions('volumes').includes('view') && (
+              <Link to={target('volumes')}>查看存储 → </Link>
+            )}
+          </>
+        )}
+        {workspace && actions('deployments').includes('create') ? (
+          <Link to={target('deployments')}>前往创建部署 →</Link>
+        ) : (
+          '请联系项目管理员确认部署权限和项目配额。'
+        )}
+      </div>
+    )
+  }
+
   renderApplicationResource() {
     const { isLoading } = toJS(this.overviewStore.resource)
     const {
@@ -259,17 +308,21 @@ class ResourceUsage extends React.Component {
 
     return (
       <Loading spinning={isLoading}>
-        <div className={styles.resources}>
-          {resources
-            .filter(item => !item.disabled)
-            .map(item => (
-              <AppResourceItem
-                {...this.props.match.params}
-                {...item}
-                metrics={get(metrics, `${item.metric}.data.result`)}
-                isMetricsLoading={isMetricsLoading || isRefreshing}
-              />
-            ))}
+        <div>
+          {!isLoading && this.renderSetup(resources)}
+          <div className={styles.resources}>
+            {resources
+              .filter(item => !item.disabled)
+              .map(item => (
+                <AppResourceItem
+                  {...this.props.match.params}
+                  {...item}
+                  num={metricNumber(item.num) ?? '—'}
+                  metrics={get(metrics, `${item.metric}.data.result`)}
+                  isMetricsLoading={isMetricsLoading || isRefreshing}
+                />
+              ))}
+          </div>
         </div>
       </Loading>
     )

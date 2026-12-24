@@ -28,6 +28,35 @@ import UnbindCluster from 'pages/clusters/components/Modals/UnbindCluster'
 import KubeConfigModal from 'components/Forms/Cluster/KubeConfig'
 import { safeBtoa } from 'utils/base64'
 
+import Preview from 'components/Forms/Cluster/Preview'
+
+async function reviewCluster(data) {
+  const report = await request.post(
+    'kapis/cluster.kubesphere.io/v1alpha1/clusters/validation?preview=true',
+    data,
+    {},
+    () => null
+  )
+  if (!Array.isArray(report?.issues) || report.name !== data.metadata.name) {
+    Notify.error({
+      content: '接入预检不可用，请检查配置、权限和管理端版本后重试',
+    })
+    return false
+  }
+  return new Promise(resolve => {
+    const finish = accepted => {
+      Modal.close(dialog)
+      resolve(accepted)
+    }
+    const dialog = Modal.open({
+      modal: Preview,
+      report,
+      onCancel: () => resolve(false),
+      onOk: () => finish(true),
+    })
+  })
+}
+
 export default {
   'cluster.add': {
     on({ store, module, success, ...props }) {
@@ -48,7 +77,13 @@ export default {
           if (type === 'new') {
             await handleCreate(store.kubekey, newObject)
           } else {
-            await handleImport(store, newObject)
+            if (store.isSubmitting) return
+            store.isSubmitting = true
+            try {
+              if (!(await handleImport(store, newObject))) return
+            } finally {
+              store.isSubmitting = false
+            }
           }
 
           Modal.close(modal)
@@ -118,10 +153,12 @@ const handleImport = async (store, data) => {
   } else {
     const config = get(postData, 'spec.connection.kubeconfig', '')
     set(postData, 'spec.connection.kubeconfig', safeBtoa(config))
+    if (!(await reviewCluster(postData))) return false
     await store.validate(postData)
   }
 
   await store.create(postData)
+  return true
 }
 
 const handleCreate = (store, data) => {

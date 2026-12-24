@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
+import { nodeMatches, podMatches, podCounts, readinessAge } from './scope'
 import { call, endpoint } from '../compute/schedule'
 import { path, diagnosticPath, errorText, suggestions } from './model'
 import { incidents, forecast, timeline } from './triage'
@@ -63,6 +64,25 @@ const certs = {
   ingressCert: 'NGINX Ingress',
   managedCert: 'cert-manager',
 }
+export function certificateSummary(signals) {
+  const sources = Object.keys(certs)
+  const available = sources.filter(k => Number.isFinite(signals?.[k]))
+  return {
+    total: sources.length,
+    available: available.length,
+    risks: available.length
+      ? available.filter(k => signals[k] <= 30).length
+      : '—',
+  }
+}
+function CertificateCoverage({ summary }) {
+  return (
+    <small>
+      已采集 {summary.available}/{summary.total} · 待确认{' '}
+      {summary.total - summary.available} 项
+    </small>
+  )
+}
 function signalRisk(k, n) {
   if (n == null) return false
   if (['leader', 'controller', 'kubelet', 'etcdLeaderCount'].includes(k))
@@ -83,8 +103,10 @@ export function Signals({ signals, cert }) {
           ? '按采集来源取最短有效期，30 天以内提醒。检查集群公开 CA 和已暴露指标的证书，不读取私钥。'
           : '请求、延迟和 DNS 速率统计最近 5 分钟。橙色表示需核查，未采集的项目请检查监控目标。'}
       </p>
+      {cert && <CertificateCoverage summary={certificateSummary(signals)} />}
       {Object.entries(cert ? certs : adapter).map(([k, item]) => {
-        const n = signals?.[k]
+        const n = Number.isFinite(signals?.[k]) ? signals[k] : null
+        const risk = cert ? n != null && n <= 30 : signalRisk(k, n)
         const text = cert
           ? n <= 0
             ? '已过期'
@@ -96,13 +118,32 @@ export function Signals({ signals, cert }) {
           : Number(n?.toFixed(3)) + item[1]
         return (
           <div className={styles.line} key={k}>
-            {cert ? item : item[0]}
+            <span>
+              {cert ? item : item[0]}
+              {cert && (
+                <small>
+                  {k === 'ca' ? '集群 CA 挂载文件' : 'Prometheus'}
+                  {n == null &&
+                    (k === 'ca'
+                      ? ' · 请核对 CA 挂载及有效证书'
+                      : ' · 请确认组件和监控目标')}
+                </small>
+              )}
+            </span>
             <b
               className={
-                (cert ? n <= 30 : signalRisk(k, n)) ? styles.warn : undefined
+                cert && n != null && n <= 0
+                  ? styles.danger
+                  : risk
+                  ? styles.warn
+                  : undefined
               }
             >
-              {n == null ? '未采集' : text}
+              {n == null
+                ? k !== 'ca' && signals?.monitorError === 1
+                  ? '查询失败'
+                  : '未采集'
+                : text}
             </b>
           </div>
         )
@@ -120,7 +161,10 @@ function Components({ cluster, data, compact }) {
   return (
     <section>
       <header>
-        <h3>系统组件 · {bad.length} 组未完全就绪</h3>
+        <h3>
+          系统组件
+          {rows.length > 0 && ` · ${bad.length} 组未完全就绪`}
+        </h3>
         {compact && <Link to={path(cluster, 'components')}>查看全部 →</Link>}
       </header>
       {!rows.length && <p>未发现组件样本</p>}
@@ -198,6 +242,13 @@ function Issues({ cluster, data, query, compact }) {
           </>
         )}
       </header>
+      {!compact && !history && (
+        <p>
+          {rows.length} 个异常组 · {new Set(rows.map(i => i.target)).size}{' '}
+          个目标。按直接控制器或独立 Pod
+          与状态聚合，短暂未就绪可能尚未达到告警阈值。
+        </p>
+      )}
       {mode === 'resolved' && (
         <>
           <p>
@@ -215,9 +266,11 @@ function Issues({ cluster, data, query, compact }) {
       )}
       {mode === 'failed' && (
         <>
-          {!data.pods.some(p => p.phase === 'Failed') && <p>暂无已失败 Pod</p>}
+          {!data.pods.some(p => podMatches(p, 'failed')) && (
+            <p>暂无已失败 Pod</p>
+          )}
           {data.pods
-            .filter(p => p.phase === 'Failed')
+            .filter(p => podMatches(p, 'failed'))
             .map(p => (
               <Link
                 key={`${p.namespace}/${p.name}`}
@@ -240,12 +293,9 @@ function Issues({ cluster, data, query, compact }) {
             <p>
               {i.detail}{' '}
               {i.objects.length > 0 && ` · ${i.objects.length} 个 Pod`}{' '}
-              {i.since && i.check.includes('Pod 未就绪')
-                ? ` · 持续约 ${Math.max(
-                    0,
-                    Math.floor((Date.parse(data.time) / 1000 - i.since) / 60)
-                  )} 分钟`
-                : ''}
+              {i.check.includes('Pod 未就绪') &&
+                i.objects.length > 0 &&
+                ` · ${readinessAge(i.objects, data.time)}`}
             </p>
             {!compact && <p>{i.advice}</p>}
             {i.node && (
@@ -259,6 +309,11 @@ function Issues({ cluster, data, query, compact }) {
                 to={diagnosticPath(cluster, p.namespace, p.name)}
               >
                 {compact ? 'Pod 诊断' : p.name} →{' '}
+                {!compact &&
+                  i.objects.length > 1 &&
+                  i.check.includes('Pod 未就绪') && (
+                    <small>{readinessAge([p], data.time)}</small>
+                  )}
               </Link>
             ))}
           </article>
@@ -464,55 +519,73 @@ export function Workbench(props) {
     )
   if (section === 'certificates') return <Signals signals={signals} cert />
   if (section === 'risks') return <Risks {...props} />
-  if (section === 'diagnostics')
+  if (section === 'diagnostics') {
+    const scope = query.get('scope')
+    const nodes = data.nodes.filter(
+      n =>
+        (!query.get('node') || n.name === query.get('node')) &&
+        nodeMatches(n, scope)
+    )
     return (
       <section>
         <header>
-          <h3>节点状态和受影响 Pod</h3>
-          {query.get('node') && (
+          <h3>
+            节点状态和受影响 Pod ·{' '}
+            {scope === 'cordoned'
+              ? '暂停调度'
+              : scope === 'unready'
+              ? '未就绪'
+              : '全部'}{' '}
+            · {nodes.length} 台
+          </h3>
+          {(query.get('node') ||
+            scope === 'cordoned' ||
+            scope === 'unready') && (
             <Link to={path(cluster, section)}>所有节点</Link>
           )}
         </header>
-        {data.nodes
-          .filter(n => !query.get('node') || n.name === query.get('node'))
-          .map(n => (
-            <article key={n.name}>
-              <b>
-                {n.name} · {n.ip} · {n.ready ? '就绪' : '未就绪'}
-              </b>{' '}
-              <Link to={`${path(cluster, 'nodes')}?node=${n.name}`}>
-                维护预检 →
-              </Link>
-              <p>
-                {n.os} · {n.kernel} · {n.runtime} · kubelet {n.version} ·{' '}
-                {n.pods} 个 Pod
+        {!nodes.length && <p>没有匹配的节点</p>}
+        {nodes.map(n => (
+          <article key={n.name}>
+            <b>
+              {n.name} · {n.ip} · {n.ready ? '就绪' : '未就绪'}
+              {n.cordoned && ' · 暂停调度'}
+            </b>{' '}
+            <Link to={`${path(cluster, 'nodes')}?node=${n.name}`}>
+              维护预检 →
+            </Link>
+            <p>
+              {n.os} · {n.kernel} · {n.runtime} · kubelet {n.version} · {n.pods}{' '}
+              个 Pod
+            </p>
+            {n.conditions?.map(c => (
+              <p key={c.type}>
+                {c.type} · {c.status} · {c.reason} · 心跳{' '}
+                {when(c.lastHeartbeatTime)} {c.message}
               </p>
-              {n.conditions?.map(c => (
-                <p key={c.type}>
-                  {c.type} · {c.status} · {c.reason} · 心跳{' '}
-                  {when(c.lastHeartbeatTime)} {c.message}
-                </p>
+            ))}
+            {data.pods
+              .filter(
+                p =>
+                  p.node === n.name &&
+                  p.phase !== 'Failed' &&
+                  (!n.ready || p.state !== 'Ready')
+              )
+              .map(p => (
+                <Link
+                  className={styles.line}
+                  key={`${p.namespace}/${p.name}`}
+                  to={diagnosticPath(cluster, p.namespace, p.name)}
+                >
+                  {p.namespace}/{p.name} · {p.state} →
+                </Link>
               ))}
-              {data.pods
-                .filter(
-                  p =>
-                    p.node === n.name &&
-                    p.phase !== 'Failed' &&
-                    (!n.ready || p.state !== 'Ready')
-                )
-                .map(p => (
-                  <Link
-                    className={styles.line}
-                    key={`${p.namespace}/${p.name}`}
-                    to={diagnosticPath(cluster, p.namespace, p.name)}
-                  >
-                    {p.namespace}/{p.name} · {p.state} →
-                  </Link>
-                ))}
-            </article>
-          ))}
+          </article>
+        ))}
       </section>
     )
+  }
+  const coverage = certificateSummary(signals)
   const rows = incidents(data)
   const bins = timeline(data)
   const max = Math.max(1, ...bins.map(b => Math.max(b.added, b.recovered)))
@@ -537,14 +610,7 @@ export function Workbench(props) {
       new Set(rows.filter(i => i.objects.length).map(i => i.target)).size,
       'issues?filter=work',
     ],
-    [
-      '证书风险来源',
-      Object.keys(certs).some(k => signals?.[k] != null)
-        ? Object.keys(certs).filter(k => signals[k] != null && signals[k] <= 30)
-            .length
-        : '—',
-      'certificates',
-    ],
+    ['证书已知风险', coverage.risks, 'certificates'],
   ]
   return (
     <>
@@ -563,13 +629,14 @@ export function Workbench(props) {
             >
               {n}
             </strong>
+            {k === 'certificates' && <CertificateCoverage summary={coverage} />}
           </Link>
         ))}
       </div>
       <header>
         <h3>当前异常与风险</h3>
         <Link to={`${path(cluster, 'issues')}?filter=failed`}>
-          已失败 Pod · {data.health?.failed || 0} →
+          已失败 Pod · {podCounts(data).failed} →
         </Link>
         <Link to={path(cluster, 'events')}>集群事件 →</Link>
       </header>

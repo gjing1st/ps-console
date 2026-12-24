@@ -1,3 +1,4 @@
+import { metricNumber } from 'utils/metricStatus'
 import { call, endpoint } from '../compute/schedule'
 
 export const path = (cluster, section = 'overview') =>
@@ -22,7 +23,7 @@ export const memory = n =>
 export function series(data) {
   const points = {}
   ;(data?.results || []).forEach(s => {
-    if (s.error) return
+    if (s.error || s.status === 'error' || !s.metric_name) return
     ;(s.data?.result || []).forEach(r => {
       const key = r.metric?.node || 'cluster'
       if (!points[key]) points[key] = {}
@@ -30,7 +31,7 @@ export function series(data) {
         r.values || [r.value]
       )
         .filter(
-          v => v && v[1] != null && v[1] !== '' && Number.isFinite(Number(v[1]))
+          v => v && metricNumber(v[1]) !== null && metricNumber(v[0]) !== null
         )
         .map(([t, v]) => [
           t,

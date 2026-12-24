@@ -23,6 +23,7 @@ import { Status } from 'components/Base'
 import { get, isEmpty, omit } from 'lodash'
 import { toJS } from 'mobx'
 import { inject, observer } from 'mobx-react'
+import { federationNamespace } from 'utils/clusterContext'
 import React from 'react'
 import LimitRangeStore from 'stores/limitrange'
 import ProjectStore from 'stores/project'
@@ -128,7 +129,9 @@ export default class ProjectDetail extends React.Component {
         text: t('DELETE'),
         action: 'delete',
         type: 'danger',
-        show: this.store.detail.workspace !== globals.config.systemWorkspace,
+        show:
+          detail.name !== federationNamespace &&
+          this.store.detail.workspace !== globals.config.systemWorkspace,
         onClick: () =>
           this.trigger('resource.delete', {
             type,

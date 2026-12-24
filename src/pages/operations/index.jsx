@@ -1,5 +1,7 @@
+import { requestFailure } from 'utils/metricStatus'
 import React, { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
+import CenterPicker from 'components/Clusters/CenterPicker'
 import ClusterStore from 'stores/cluster'
 import NodeMonitoring from 'stores/monitoring/node'
 import { call, endpoint } from '../compute/schedule'
@@ -15,6 +17,8 @@ import {
   suggestions,
 } from './model'
 import { Maintenance, Diagnosis } from './Tools'
+import { podCounts } from './scope'
+import { capabilityError, readOverview } from './compatibility'
 import HealthRadar from './HealthRadar'
 import { Menu, Workbench, Signals } from './Workbench'
 import Trend from './Trend'
@@ -49,7 +53,13 @@ function useRead(loader, deps, retain = false) {
         if (active) set({ data })
       })
       .catch(err => {
-        if (active) set({ error: errorText(err) })
+        if (active)
+          set({
+            error:
+              requestFailure(err) === '无权查看'
+                ? '无权查看，请联系管理员确认访问权限'
+                : capabilityError(err) || errorText(err),
+          })
       })
     return () => {
       active = false
@@ -57,23 +67,56 @@ function useRead(loader, deps, retain = false) {
   }, deps)
   return value
 }
+function ProjectPodLink({ match, location }) {
+  const { cluster, section } = match.params
+  const query = new URLSearchParams(location.search)
+  const pod = query.get('pod')
+  const ws = query.get('workspace')
+  if (
+    section !== 'pods' ||
+    !cluster ||
+    !/^[a-z0-9-]+\/[a-z0-9][a-z0-9.-]*$/.test(pod)
+  )
+    return null
+  const [ns, name] = pod.split('/')
+  const base = ws && /^[a-z0-9-]+$/.test(ws) ? `/${ws}` : ''
+  return (
+    <Link to={`${base}/clusters/${cluster}/projects/${ns}/pods/${name}`}>
+      返回 Pod 详情 →
+    </Link>
+  )
+}
 export default function Operations({ match, location, history }) {
   const [retry, refresh] = useState(0)
   const { data, error } = useRead(async () => {
     const store = new ClusterStore()
     await store.fetchGrantedList({ limit: -1 })
-    return store.list.data.map(c => c.name)
+    return store.list.data.slice()
   }, [retry])
   if (error || !data?.length)
     return (
       <div className={styles.panel}>
         {error || (data ? '没有可访问的集群' : '正在加载集群…')}{' '}
         <button onClick={() => refresh(retry + 1)}>重试</button>
+        <ProjectPodLink {...{ match, location }} />
       </div>
     )
-  const { cluster = data[0], section = 'overview' } = match.params
-  if (!data.includes(cluster) || !Object.keys(tabs).includes(section))
-    return <Link to="/operations">返回运维中心</Link>
+  const {
+    cluster = data.length === 1 ? data[0].name : undefined,
+    section = 'overview',
+  } = match.params
+  if (!cluster) return <CenterPicker clusters={data} />
+  if (
+    !data.some(c => c.name === cluster) ||
+    !Object.keys(tabs).includes(section)
+  )
+    return (
+      <>
+        <ProjectPodLink {...{ match, location }} />
+        <p>此集群不可访问或页面已失效，请重新选择集群。</p>
+        <Link to="/operations">返回运维中心</Link>
+      </>
+    )
   return (
     <div className={styles.layout}>
       <nav>
@@ -83,10 +126,11 @@ export default function Operations({ match, location, history }) {
           value={cluster}
           onChange={e => history.push(path(e.target.value, section))}
         >
-          {data.map(c => (
+          {data.map(({ name: c }) => (
             <option key={c}>{c}</option>
           ))}
         </select>
+        <ProjectPodLink {...{ match, location }} />
         <Menu {...{ cluster, section, tabs }} />
         <Link to={`/clusters/${cluster}/overview`}>返回集群 →</Link>
       </nav>
@@ -97,10 +141,18 @@ export default function Operations({ match, location, history }) {
     </div>
   )
 }
-export function ClusterSummary({ cluster }) {
-  return <Report key={cluster} cluster={cluster} section="overview" embedded />
+export function ClusterSummary({ cluster, version }) {
+  return (
+    <Report
+      key={cluster}
+      cluster={cluster}
+      section="overview"
+      version={version}
+      embedded
+    />
+  )
 }
-function Report({ cluster, section, location, embedded }) {
+function Report({ cluster, section, location, embedded, version }) {
   const [tick, reload] = useState(0)
   const [interval, setIntervalSeconds] = useState(0)
   const auto = !embedded && section === 'overview'
@@ -112,7 +164,10 @@ function Report({ cluster, section, location, embedded }) {
     return () => clearInterval(timer)
   }, [auto, interval])
   const [hours, setHours] = useState(1)
-  const full = ['inspection', 'reports'].includes(section)
+  const basic =
+    section === 'inspection' &&
+    new URLSearchParams(location?.search).get('scope') === 'basic'
+  const full = !basic && ['inspection', 'reports'].includes(section)
   const { data: signals, error: signalError } = useRead(
     () =>
       !embedded &&
@@ -129,14 +184,19 @@ function Report({ cluster, section, location, embedded }) {
     () =>
       standalone
         ? Promise.resolve({})
+        : section === 'overview'
+        ? readOverview(summary =>
+            call('get', `${endpoint(cluster)}/operations`, { full, summary })
+          )
         : call('get', `${endpoint(cluster)}/operations`, {
             full,
-            summary: section === 'overview',
+            summary: false,
           }),
     [cluster, full, tick],
     auto
   )
-  const { data: monitor, error: monitorError } = useRead(async () => {
+  const [monitorTick, retryMonitor] = useState(0)
+  const { data: metrics, error: monitorError } = useRead(async () => {
     if (!embedded && !['resources', 'risks'].includes(section)) return {}
     const end = Math.floor(Date.now() / 1000)
     const kind = embedded ? 'cluster' : 'nodes'
@@ -154,13 +214,28 @@ function Report({ cluster, section, location, embedded }) {
       })
     if (section === 'risks')
       Object.assign(params, { start: end - 604800, end, step: '7200s' })
-    const values = series(await call('get', url(cluster, kind), params))
+    const response = await call('get', url(cluster, kind), params).catch(
+      err => {
+        throw Object.assign(new Error(requestFailure(err)), {
+          status: err?.status,
+          code: err?.code,
+        })
+      }
+    )
+    if (!response || response.error || response.status === 'error')
+      throw new Error('查询失败')
+    const values = series(response)
+    const errors = (response.results || []).filter(
+      row => row.error || row.status === 'error'
+    )
     if (section === 'risks')
       Object.values(values).forEach(row =>
         Object.values(row).forEach(list => list.sort((a, b) => b[0] - a[0]))
       )
-    return values
-  }, [cluster, section, hours, tick])
+    return { values, errors }
+  }, [cluster, section, hours, tick, monitorTick])
+  const monitor = metrics?.values
+  const failures = metrics?.errors || []
   const query = new URLSearchParams(location?.search || '')
   if (embedded && error)
     return (
@@ -182,6 +257,7 @@ function Report({ cluster, section, location, embedded }) {
         {data?.time && (
           <small>{new Date(data.time).toLocaleString()} 快照</small>
         )}
+        {embedded && <small>Kubernetes {version || '—'}</small>}
         {embedded && <Link to={path(cluster)}>运维中心 →</Link>}
         {auto && (
           <select
@@ -204,15 +280,35 @@ function Report({ cluster, section, location, embedded }) {
         </button>
       </header>
       {error ? (
-        <p role="alert">{error}</p>
+        <p role="alert">
+          {error}{' '}
+          {section === 'pods' &&
+            '可返回原 Pod 详情查看已有状态、事件和获授权的日志。'}
+        </p>
       ) : !data ? (
         <p>正在读取集群状态…</p>
       ) : (
         <>
+          {(monitorError || failures.length > 0) && (
+            <p role="alert">
+              监控{monitorError || '部分指标查询失败'}，资源状态仍可查看。{' '}
+              <button onClick={() => retryMonitor(n => n + 1)}>重试监控</button>
+            </p>
+          )}
           {signals?.monitorError === 1 && (
             <p role="alert">监控查询失败，当前只显示可读取的数据。</p>
           )}
-          {signalError && <p role="alert">监控查询失败 · {signalError}</p>}
+          {data.derived && (
+            <p role="status">
+              兼容模式 · 缺失的就绪率由同一次快照明细计算。高重启单独统计。
+            </p>
+          )}
+          {signalError && (
+            <p role="alert">
+              扩展健康检查 · {signalError}。未评估的检查项不计为健康。{' '}
+              <button onClick={() => reload(tick + 1)}>重试检查</button>
+            </p>
+          )}
           {!embedded &&
             [
               'overview',
@@ -235,14 +331,18 @@ function Report({ cluster, section, location, embedded }) {
                 cluster,
                 data,
                 monitor: monitorError ? {} : monitor,
+                failures,
+                monitorError,
                 hours,
                 setHours,
                 embedded,
               }}
             />
           )}
-          {full && (
-            <Inspection {...{ cluster, data, signals, section, query }} />
+          {(basic || full) && (
+            <Inspection
+              {...{ cluster, data, signals, section, query, basic }}
+            />
           )}
           {section === 'nodes' && (
             <Maintenance
@@ -253,6 +353,8 @@ function Report({ cluster, section, location, embedded }) {
           {section === 'pods' && (
             <Diagnosis
               {...{ cluster, data }}
+              scope={query.get('scope')}
+              expectedUid={query.get('uid')}
               initial={query.get('pod')}
               all={query.get('all') === '1'}
             />
@@ -265,14 +367,18 @@ function Report({ cluster, section, location, embedded }) {
     </div>
   )
 }
-function Summary({ cluster, data, monitor, hours, setHours, embedded }) {
-  const { nodes, pods, items, components, total: podTotal = pods.length } = data
-  const active = pods.filter(
-    p => p.state !== 'Ready' && p.state !== 'Terminating'
-  )
-  const current = active.filter(p => p.phase !== 'Failed')
-  const failed = active.filter(p => p.phase === 'Failed')
-  const readyPods = data.health?.pods
+function Summary({
+  cluster,
+  data,
+  monitor,
+  failures,
+  monitorError,
+  hours,
+  setHours,
+  embedded,
+}) {
+  const { nodes, items, components } = data
+  const counts = podCounts(data)
   const affected = Object.entries(components).filter(([, v]) => v[0] !== v[1])
     .length
   const critical = items.filter(i => i.level === 'error').length
@@ -286,29 +392,36 @@ function Summary({ cluster, data, monitor, hours, setHours, embedded }) {
     [
       '就绪节点',
       `${nodes.filter(n => n.ready).length} / ${nodes.length}`,
-      'nodes',
+      'diagnostics?scope=all',
     ],
     [
-      '就绪 Pod',
-      readyPods
-        ? `${readyPods.ready} / ${readyPods.total}`
-        : `${podTotal - active.length} / ${podTotal}`,
-      'pods',
+      '活跃 Pod 就绪',
+      `${counts.ready} / ${counts.active}`,
+      'pods?scope=active',
     ],
-    ['当前未就绪 Pod', current.length, 'pods'],
-    ['暂停调度', nodes.filter(n => n.cordoned).length, 'nodes'],
-    ['基础巡检提示', items.length, 'inspection'],
+    ['当前未就绪 Pod', counts.unready, 'pods?scope=unready'],
+    [
+      '暂停调度',
+      nodes.filter(n => n.cordoned).length,
+      'diagnostics?scope=cordoned',
+    ],
+    ['基础检查项', items.length, 'inspection?scope=basic'],
+    ['已失败留存', counts.failed, 'issues?filter=failed'],
+    ['正在终止', counts.terminating, 'pods?scope=terminating'],
   ]
   return (
     <>
-      <div className={styles.metrics}>
+      <div className={styles.metrics} data-layout="cluster">
         {stats.map(([label, num, k]) => (
-          <Link
-            to={path(cluster, k) + (label === '就绪 Pod' ? '?all=1' : '')}
-            key={label}
-          >
+          <Link to={path(cluster, k)} key={label}>
             {label}
-            <strong>{num}</strong>
+            <strong
+              className={
+                k === 'pods?scope=unready' && num > 0 ? styles.warn : undefined
+              }
+            >
+              {num}
+            </strong>
           </Link>
         ))}
         {embedded &&
@@ -320,6 +433,12 @@ function Summary({ cluster, data, monitor, hours, setHours, embedded }) {
             </Link>
           ))}
       </div>
+      <details className={styles.countHelp}>
+        <summary>统计说明</summary>活跃 Pod
+        不含已成功、已失败和正在终止的对象。当前未就绪包含尚未启动的活跃
+        Pod。失败留存只统计集群中仍存在且未在删除的失败对象。基础检查按检查项计数，完整巡检还会检查
+        PVC 和 Deployment。
+      </details>
       <section>
         <header>
           <h3>资源使用趋势</h3>
@@ -341,6 +460,16 @@ function Summary({ cluster, data, monitor, hours, setHours, embedded }) {
             <Trend
               key={resource[0] + hours}
               resource={resource}
+              error={
+                monitorError ||
+                failures
+                  .filter(row =>
+                    resource
+                      .slice(2)
+                      .includes(row.metric_name?.replace(/^cluster_/, ''))
+                  )
+                  .map(row => requestFailure(row.error || row))[0]
+              }
               data={monitor === undefined ? undefined : monitor?.cluster || {}}
               hours={hours}
               embedded={embedded}
@@ -360,23 +489,52 @@ function Summary({ cluster, data, monitor, hours, setHours, embedded }) {
               <h3>需要关注</h3>
               <Link to={path(cluster)}>运维中心 →</Link>
             </header>
-            <Link className={styles.line} to={path(cluster, 'nodes')}>
+            <Link
+              className={styles.line}
+              to={path(cluster, 'diagnostics?scope=unready')}
+            >
               未就绪节点<b>{nodes.filter(n => !n.ready).length} 台 →</b>
             </Link>
             <Link className={styles.line} to={path(cluster, 'components')}>
-              未完全就绪的系统组件<b>{affected} 组 →</b>
+              未完全就绪的系统组件
+              <b>
+                {Object.keys(components).length ? `${affected} 组` : '暂无样本'}{' '}
+                →
+              </b>
             </Link>
-            <Link className={styles.line} to={path(cluster, 'pods')}>
-              当前未就绪 Pod<b>{current.length} 个 →</b>
+            <Link
+              className={styles.line}
+              to={path(cluster, 'pods?scope=unready')}
+            >
+              当前未就绪 Pod<b>{counts.unready} 个 →</b>
             </Link>
             <Link
               className={styles.line}
               to={`${path(cluster, 'issues')}?filter=failed`}
             >
-              已失败 Pod<b>{failed.length} 个 →</b>
+              已失败 Pod<b>{counts.failed} 个 →</b>
             </Link>
-            <Link className={styles.line} to={path(cluster, 'inspection')}>
-              集群巡检<b>{critical} 项错误 →</b>
+            <Link
+              className={styles.line}
+              to={path(cluster, 'pods?scope=restarts')}
+            >
+              累计重启 ≥ 5 次
+              <b>
+                {data.derived && data.total === data.pods.length
+                  ? `${
+                      data.pods.filter(
+                        p => p.phase !== 'Succeeded' && p.restarts >= 5
+                      ).length
+                    } 个`
+                  : '查看'}{' '}
+                →
+              </b>
+            </Link>
+            <Link
+              className={styles.line}
+              to={path(cluster, 'inspection?scope=basic&level=error')}
+            >
+              基础检查<b>{critical} 项错误 →</b>
             </Link>
           </section>
         </div>
@@ -384,8 +542,8 @@ function Summary({ cluster, data, monitor, hours, setHours, embedded }) {
     </>
   )
 }
-function Inspection({ data, cluster, signals, section, query }) {
-  const [level, filter] = useState('')
+function Inspection({ data, cluster, signals, section, query, basic }) {
+  const [level, filter] = useState(query.get('level') || '')
   const [q, search] = useState(query.get('check') || '')
   const rows = data.items.filter(
     i =>
@@ -414,7 +572,9 @@ function Inspection({ data, cluster, signals, section, query }) {
         <section>
           <header>
             <h3>{cluster} · 巡检快照</h3>
-            <button onClick={download}>导出完整报告</button>
+            <button onClick={download}>
+              {basic ? '导出基础检查' : '导出完整报告'}
+            </button>
           </header>
           <p>
             本次检查覆盖 {data.nodes.length} 台节点和 {data.pods.length}{' '}
@@ -451,8 +611,17 @@ function Inspection({ data, cluster, signals, section, query }) {
         {data.items.filter(i => i.level === 'warning').length}
       </h3>
       <p>
-        检查节点压力、调度状态、整卡注册、资源余量、所有项目的 Pod、PVC 和
-        Deployment。已成功结束的 Pod 不参与检查。
+        {basic ? (
+          <>基础检查 · 节点与 Pod，共 {data.items.length} 项提示。</>
+        ) : (
+          '完整巡检 · 含节点、Pod、PVC 和 Deployment。'
+        )}
+        已成功结束的 Pod 不参与检查。{' '}
+        <Link
+          to={path(cluster, basic ? 'inspection' : 'inspection?scope=basic')}
+        >
+          {basic ? '切换完整巡检 →' : '仅看基础检查 →'}
+        </Link>
       </p>
       <header>
         <input
@@ -469,7 +638,9 @@ function Inspection({ data, cluster, signals, section, query }) {
           <option value="error">异常</option>
           <option value="warning">警告</option>
         </select>
-        <button onClick={download}>导出完整报告</button>
+        <button onClick={download}>
+          {basic ? '导出基础检查' : '导出完整报告'}
+        </button>
       </header>
       {rows.map((i, k) => {
         const [ns, name] = i.target.split('/')

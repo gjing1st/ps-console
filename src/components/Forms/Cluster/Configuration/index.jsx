@@ -77,6 +77,10 @@ export default class Confiuguration extends React.Component {
           {connectType === 'direct' && (
             <div className={styles.tip}>
               {t.html('CLUSTER_DIRECT_IMPORT_TIP')}
+              <p>
+                点击“创建”将先执行只读预检。请核对管理端解析地址、节点、集群 UID
+                和认证状态，确认后才会纳管。
+              </p>
             </div>
           )}
           {connectType === 'direct' ? (

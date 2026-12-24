@@ -155,6 +155,26 @@
     gap: 12px;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
   }
+  .metrics[data-layout='cluster'] {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+
+    @media (max-width: 1080px) {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    @media (max-width: 520px) {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  .countHelp {
+    margin-top: 10px;
+    line-height: 1.8;
+    color: #526782;
+    summary {
+      width: fit-content;
+      cursor: pointer;
+      color: #007956;
+    }
+  }
   .metrics a {
     color: #526782;
     padding: 14px 18px;

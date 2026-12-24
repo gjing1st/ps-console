@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react'
 import { Link } from 'react-router-dom'
+import { scopes, podMatches } from './scope'
 import { call, core, endpoint } from '../compute/schedule'
 import confirmAction from '../compute/confirmAction'
 import {
@@ -63,7 +64,8 @@ export function Maintenance({ cluster, data, initial }) {
         plan.pods.filter(p => !p.skip).length
       } 个 Pod。业务可能中断，确认已检查存储、拓扑和剩余容量`,
     }[action]
-    if (!(await confirmAction(`${node} · ${msg}？`))) return
+    if (!(await confirmAction(`集群 ${cluster} · 节点 ${node} · ${msg}？`)))
+      return
 
     lock(true)
     notify('正在复核节点与 Pod 状态…')
@@ -248,9 +250,15 @@ export function Maintenance({ cluster, data, initial }) {
   )
 }
 
-export function Diagnosis({ cluster, data, initial, all }) {
+export function Diagnosis({ cluster, data, initial, all, scope, expectedUid }) {
   const [query, search] = useState('')
-  const [only, toggle] = useState(!initial && !all)
+  const [mode, toggle] = useState(
+    initial || all
+      ? 'all'
+      : Object.keys(scopes).includes(scope)
+      ? scope
+      : 'attention'
+  )
   const [selected, choose] = useState(initial || '')
   const [report, set] = useState(null)
   const [error, fail] = useState('')
@@ -268,18 +276,27 @@ export function Diagnosis({ cluster, data, initial, all }) {
       call('get', `${endpoint(cluster)}/diagnoses/${ns}/${name}`)
         .then(r => {
           if (active) {
+            if (selected === initial && expectedUid && expectedUid !== r.uid) {
+              fail('原 Pod 已不存在或标识已改变，请返回原资源核对新对象。')
+              return
+            }
             set(r)
             pick(r.containers[0] || '')
           }
         })
         .catch(e => {
-          if (active) fail(errorText(e))
+          if (active)
+            fail(
+              Number(e?.status || e?.code) === 404
+                ? '当前 Pod 已不存在，请返回资源列表刷新。'
+                : errorText(e)
+            )
         })
     }
     return () => {
       active = false
     }
-  }, [cluster, selected])
+  }, [cluster, selected, expectedUid, initial])
   async function read(previous) {
     const id = ++seq.current
     show('读取中…')
@@ -309,7 +326,7 @@ export function Diagnosis({ cluster, data, initial, all }) {
   const [limit, more] = useState(50)
   const rows = data.pods.filter(
     p =>
-      (!only || p.state !== 'Ready' || p.recent >= 5 || p.oom) &&
+      podMatches(p, mode) &&
       [p.namespace, p.name, p.node, p.state]
         .join(' ')
         .toLowerCase()
@@ -325,14 +342,22 @@ export function Diagnosis({ cluster, data, initial, all }) {
             placeholder="项目、Pod、节点或状态"
             onChange={e => search(e.target.value)}
           />
-          <label>
-            <input
-              type="checkbox"
-              checked={only}
-              onChange={e => toggle(e.target.checked)}
-            />{' '}
-            异常与近期重启
-          </label>
+          <select
+            aria-label="Pod 范围"
+            value={mode}
+            onChange={e => {
+              toggle(e.target.value)
+              more(50)
+              choose('')
+            }}
+          >
+            {Object.entries(scopes).map(([key, label]) => (
+              <option key={key} value={key}>
+                {label}
+              </option>
+            ))}
+          </select>
+          {query && <button onClick={() => search('')}>清除搜索</button>}
         </header>
         {!rows.length && <p>没有匹配的 Pod</p>}
         {rows.slice(0, limit).map(p => {

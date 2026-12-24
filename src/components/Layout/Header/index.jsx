@@ -17,6 +17,7 @@
  */
 // Modified for Panshu branding on 2026-12-07.
 
+import { computeTarget, operationsTarget } from 'utils/clusterContext'
 import React from 'react'
 import PropTypes from 'prop-types'
 import classnames from 'classnames'
@@ -125,7 +126,7 @@ class Header extends React.Component {
               <Button
                 type="flat"
                 icon="cluster"
-                onClick={this.handleLinkClick('/compute')}
+                onClick={this.handleLinkClick(computeTarget(location.pathname))}
                 className={classnames({
                   [styles.active]: location.pathname.startsWith('/compute'),
                 })}
@@ -136,7 +137,9 @@ class Header extends React.Component {
             <Button
               type="flat"
               icon="monitor"
-              onClick={this.handleLinkClick('/operations')}
+              onClick={this.handleLinkClick(
+                operationsTarget(location.pathname)
+              )}
               className={classnames({
                 [styles.active]: location.pathname.startsWith('/operations'),
               })}
