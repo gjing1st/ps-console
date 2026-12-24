@@ -1,7 +1,7 @@
 import React from 'react'
 import { render, unmountComponentAtNode } from 'react-dom'
 import { act, Simulate } from 'react-dom/test-utils'
-import { NativeDialog, NativeList } from './Native'
+import { nativeCall, NativeDialog, NativeList } from './Native'
 
 jest.mock('components/Base', () => ({ Modal: ({ children }) => children }))
 jest.mock('@kube-design/components', () => ({
@@ -102,3 +102,21 @@ test('detach is bound to the selected version and never calls remote delete', as
     /nativeclusters\/east-id\?revision=12$/
   )
 })
+
+test.each([true, false])(
+  'expired platform session is actionable for JSON and text responses (%s)',
+  async json => {
+    const error = {
+      status: 'Failure',
+      message: 'Unauthorized: token not found in cache',
+    }
+    const response = { status: 401 }
+    request.get.mockImplementation((url, body, options, reject) =>
+      json ? reject(error, response) : reject(response, error)
+    )
+    await expect(nativeCall('get', 'clusters')).rejects.toMatchObject({
+      status: 401,
+      message: '平台登录已失效，请刷新页面并重新登录',
+    })
+  }
+)
