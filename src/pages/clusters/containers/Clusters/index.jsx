@@ -28,6 +28,7 @@ import ClusterStore from 'stores/cluster'
 import { trigger } from 'utils/action'
 
 import EditBasicInfoModal from 'clusters/components/Modals/EditBasicInfo'
+import { NativeDialog, NativeList } from './Native'
 import styles from './index.scss'
 
 @inject('rootStore')
@@ -41,6 +42,8 @@ class Clusters extends React.Component {
     this.hostStore = new ClusterStore()
     this.state = {
       filters: {},
+      nativeVersion: 0,
+      dialog: null,
     }
   }
 
@@ -110,7 +113,15 @@ class Clusters extends React.Component {
     })
   }
 
+  openNative = (mode, cluster) => this.setState({ dialog: { mode, cluster } })
+
+  closeNative = () => this.setState({ dialog: null })
+
+  nativeDone = () =>
+    this.setState(s => ({ dialog: null, nativeVersion: s.nativeVersion + 1 }))
+
   showAddCluster = () => {
+    this.closeNative()
     this.trigger('cluster.add', {
       module: 'clusters',
       success: this.routing.push,
@@ -122,6 +133,7 @@ class Clusters extends React.Component {
   }
 
   handleRefresh = () => {
+    this.setState(s => ({ nativeVersion: s.nativeVersion + 1 }))
     this.handleSearch({ ...this.state.filters, page: 1 })
   }
 
@@ -201,7 +213,7 @@ class Clusters extends React.Component {
           desc={t('NO_CLUSTER_TIP_DESC')}
           actions={
             this.isOperation ? (
-              <Button type="control" onClick={this.showAddCluster}>
+              <Button type="control" onClick={() => this.openNative('add')}>
                 {t('ADD_CLUSTER')}
               </Button>
             ) : null
@@ -346,6 +358,20 @@ class Clusters extends React.Component {
           description={t('CLUSTER_DESC')}
           extra={this.renderSearch()}
         />
+        <NativeList
+          version={this.state.nativeVersion}
+          manage={this.isOperation}
+          open={this.openNative}
+          filters={this.state.filters}
+        />
+        {this.state.dialog && (
+          <NativeDialog
+            {...this.state.dialog}
+            close={this.closeNative}
+            legacy={this.showAddCluster}
+            done={this.nativeDone}
+          />
+        )}
         {this.renderList()}
       </div>
     )

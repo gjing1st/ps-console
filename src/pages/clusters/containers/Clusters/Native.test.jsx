@@ -1,0 +1,104 @@
+import React from 'react'
+import { render, unmountComponentAtNode } from 'react-dom'
+import { act, Simulate } from 'react-dom/test-utils'
+import { NativeDialog, NativeList } from './Native'
+
+jest.mock('components/Base', () => ({ Modal: ({ children }) => children }))
+jest.mock('@kube-design/components', () => ({
+  Icon: () => null,
+  Button: ({ children, onClick, disabled }) => (
+    <button disabled={disabled} onClick={onClick}>
+      {children}
+    </button>
+  ),
+}))
+const record = {
+  uid: 'east-id',
+  name: 'east',
+  nodeCount: 2,
+  checkedAt: '2026-01-01T00:00:00Z',
+  ready: true,
+  revision: '12',
+  nodes: ['worker'],
+  endpoint: 'https://test:6443',
+}
+let root
+beforeEach(() => {
+  root = document.createElement('div')
+  document.body.appendChild(root)
+  global.request = {
+    get: jest.fn(async () => ({ items: [record] })),
+    post: jest.fn(async () => record),
+    delete: jest.fn(async () => ({ removed: true })),
+  }
+})
+afterEach(() => {
+  unmountComponentAtNode(root)
+  root.remove()
+})
+const button = label =>
+  Array.from(document.body.querySelectorAll('button')).find(b =>
+    b.textContent.includes(label)
+  )
+const click = async label => {
+  await act(async () => {
+    Simulate.click(button(label))
+  })
+}
+test('native import requires preview, explicit identity confirmation and fresh credentials', async () => {
+  const done = jest.fn()
+  render(<NativeDialog mode="add" done={done} />, root)
+  act(() => {
+    Simulate.change(document.body.querySelector('input'), {
+      target: { value: 'east' },
+    })
+    Simulate.change(document.body.querySelector('textarea'), {
+      target: { value: 'private-config' },
+    })
+  })
+  await click('只读预检')
+  expect(request.post).toHaveBeenCalledTimes(1)
+  expect(document.body.textContent).toContain('east-id')
+  expect(document.body.textContent).not.toContain('private-config')
+  expect(button('确认纳管').disabled).toBe(true)
+  act(() => {
+    Simulate.change(document.body.querySelector('[type=checkbox]'), {
+      target: { checked: true },
+    })
+  })
+  await click('确认纳管')
+  expect(request.post.mock.calls[1][1]).toEqual({
+    name: 'east',
+    uid: 'east-id',
+    kubeconfig: 'private-config',
+  })
+  expect(done).toHaveBeenCalled()
+})
+test('existing platform import does not call native enrollment', async () => {
+  const legacy = jest.fn()
+  render(<NativeDialog mode="add" legacy={legacy} />, root)
+  await click('已有磐枢')
+  expect(legacy).toHaveBeenCalled()
+  expect(request.post).not.toHaveBeenCalled()
+})
+test('reader sees no credential or detach buttons', async () => {
+  await act(async () => {
+    render(<NativeList manage={false} />, root)
+  })
+  expect(document.body.textContent).toContain('east')
+  expect(button('更新凭据')).toBeUndefined()
+  expect(button('解除纳管')).toBeUndefined()
+})
+test('detach is bound to the selected version and never calls remote delete', async () => {
+  render(<NativeDialog mode="remove" cluster={record} done={jest.fn()} />, root)
+  expect(button('解除纳管').disabled).toBe(true)
+  act(() => {
+    Simulate.change(document.body.querySelector('input'), {
+      target: { value: 'east' },
+    })
+  })
+  await click('解除纳管')
+  expect(request.delete.mock.calls[0][0]).toMatch(
+    /nativeclusters\/east-id\?revision=12$/
+  )
+})

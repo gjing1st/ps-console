@@ -1,0 +1,142 @@
+.native,
+.dialog {
+  color: #253248;
+  font-size: 13px;
+  line-height: 1.65;
+  small {
+    display: block;
+    color: #64758b;
+    font-size: 12px;
+  }
+  p {
+    color: #586c82;
+    margin: 8px 0;
+  }
+  [role='alert'] {
+    color: #aa421d;
+    grid-column: 2/-1;
+  }
+  .controls {
+    display: flex;
+    gap: 12px;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  .controls input {
+    width: 170px;
+  }
+}
+.native {
+  margin: 20px 0 28px;
+  h3 {
+    font-size: 14px;
+  }
+  article {
+    display: grid;
+    grid-template-columns: 36px minmax(160px, 1.3fr) minmax(90px, 0.7fr) 176px auto;
+    align-items: center;
+    gap: 16px;
+    margin-top: 12px;
+    background: #fff;
+    box-shadow: 0 3px 10px #2430470d;
+    border-radius: 8px;
+    padding: 20px;
+    overflow-wrap: anywhere;
+  }
+  button {
+    background: none;
+    color: #00785d;
+    cursor: pointer;
+    border: none;
+  }
+  button:disabled {
+    opacity: 0.5;
+  }
+  b {
+    font-size: 15px;
+  }
+  strong {
+    color: #ab470c;
+  }
+  strong[data-ready='true'] {
+    color: #00785d;
+  }
+  @media (max-width: 1100px) {
+    article {
+      grid-template-columns: 36px 1fr 1fr;
+    }
+    .controls {
+      grid-column: 2/-1;
+    }
+  }
+}
+.dialog {
+  padding: 0 24px 22px;
+  h3,
+  h4 {
+    margin: 12px 0;
+    font-weight: 600;
+  }
+  label {
+    display: block;
+    margin: 14px 0;
+  }
+  textarea,
+  input:not([type='checkbox']),
+  select {
+    border: 1px solid #ccd6e1;
+    border-radius: 5px;
+    padding: 9px;
+    background: #fff;
+    color: #26384d;
+  }
+  textarea,
+  input:not([type='checkbox']) {
+    display: block;
+    width: 100%;
+    margin-top: 6px;
+  }
+  textarea {
+    height: 164px;
+    resize: vertical;
+    font: 12px/1.5 monospace;
+  }
+  .summary,
+  .modes {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    margin: 12px 0;
+  }
+  .summary {
+    padding: 16px;
+    background: #f3f7fa;
+    border-radius: 8px;
+    overflow-wrap: anywhere;
+  }
+  .modes > * {
+    border: 1px solid #cbd6e2;
+    padding: 14px;
+    text-align: left;
+    border-radius: 8px;
+    background: white;
+  }
+  .modes > div {
+    border-color: #269978;
+    background: #effbf7;
+  }
+  .modes button {
+    cursor: pointer;
+  }
+  .list {
+    max-height: 160px;
+    overflow: auto;
+    margin: 12px 0;
+  }
+  footer {
+    display: flex;
+    justify-content: flex-end;
+    gap: 12px;
+    margin-top: 20px;
+  }
+}
