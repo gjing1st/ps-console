@@ -4,6 +4,11 @@ import { Link } from 'react-router-dom'
 import CenterPicker from 'components/Clusters/CenterPicker'
 import ClusterStore from 'stores/cluster'
 import NodeMonitoring from 'stores/monitoring/node'
+import {
+  nativeCall,
+  api as nativeAPI,
+  nativePath,
+} from '../clusters/containers/Clusters/nativeApi'
 import { call, endpoint } from '../compute/schedule'
 import {
   path,
@@ -93,6 +98,41 @@ export default function Operations({ match, location, history }) {
     await store.fetchGrantedList({ limit: -1 })
     return store.list.data.slice()
   }, [retry])
+  const enabled = !!globals.app?.isMultiCluster
+  const native = useRead(async () => {
+    if (!enabled) return []
+    try {
+      const result = await nativeCall('get', nativeAPI)
+      return (result.items || []).map(c => ({
+        ...c,
+        isReady: c.ready,
+        nativeURL: nativePath(c.uid, 'events'),
+      }))
+    } catch (e) {
+      if ([403, 404].includes(e.status)) return []
+      throw e
+    }
+  }, [retry, enabled])
+  const extra = native.data || []
+  if (
+    !match.params.cluster &&
+    enabled &&
+    ((!native.data && !native.error) || (!data && !error))
+  )
+    return <div className={styles.panel}>正在加载集群…</div>
+  if (!match.params.cluster && (extra.length || native.error))
+    return (
+      <>
+        {native.error && (
+          <p role="alert">
+            原生集群列表加载失败{' '}
+            <button onClick={() => refresh(retry + 1)}>重试</button>
+          </p>
+        )}
+        {error && <p role="alert">{error}</p>}
+        <CenterPicker clusters={[...(data || []), ...extra]} />
+      </>
+    )
   if (error || !data?.length)
     return (
       <div className={styles.panel}>
@@ -130,6 +170,7 @@ export default function Operations({ match, location, history }) {
             <option key={c}>{c}</option>
           ))}
         </select>
+        {extra.length > 0 && <Link to="/operations">返回全部集群 →</Link>}
         <ProjectPodLink {...{ match, location }} />
         <Menu {...{ cluster, section, tabs }} />
         <Link to={`/clusters/${cluster}/overview`}>返回集群 →</Link>

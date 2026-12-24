@@ -31,9 +31,24 @@
   h3 {
     font-size: 14px;
   }
+  @media (max-width: 1120px) {
+    article .controls {
+      grid-column: 2/-1;
+    }
+  }
+  article a {
+    color: #00785d;
+    font-weight: 600;
+  }
+  article a:hover {
+    text-decoration: underline;
+  }
   article {
     display: grid;
-    grid-template-columns: 36px minmax(160px, 1.3fr) minmax(90px, 0.7fr) 176px auto;
+    grid-template-columns: 36px minmax(154px, 1fr) 100px 156px minmax(
+        200px,
+        auto
+      );
     align-items: center;
     gap: 16px;
     margin-top: 12px;
@@ -62,6 +77,18 @@
     color: #00785d;
   }
   @media (max-width: 1100px) {
+    @media (max-width: 1120px) {
+      article .controls {
+        grid-column: 2/-1;
+      }
+    }
+    article a {
+      color: #00785d;
+      font-weight: 600;
+    }
+    article a:hover {
+      text-decoration: underline;
+    }
     article {
       grid-template-columns: 36px 1fr 1fr;
     }

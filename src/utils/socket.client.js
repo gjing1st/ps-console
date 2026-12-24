@@ -39,7 +39,7 @@ export default class SocketClient {
 
   constructor(endpoint, options = {}) {
     this.endpoint = endpoint
-    this.options = Object.assign(defaultOptions, options)
+    this.options = { ...defaultOptions, ...options }
 
     if (!this.endpoint) {
       throw Error(`invalid websocket endpoint: ${this.endpoint}`)

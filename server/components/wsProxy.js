@@ -30,6 +30,9 @@ module.exports = function(app) {
 
   // http-proxy emits proxyReqWs synchronously, including the first upgrade.
   wsProxy.on('proxyReqWs', (proxyReq, req) => {
+    if (req.url && req.url.startsWith('/kapis/native.panshu.io/')) {
+      proxyReq.setHeader('host', req.headers.host)
+    }
     const token = (req.headers.cookie || '').match(/(?:^|;)\s*token=([^;]+)/i)
     if (token) {
       proxyReq.setHeader('Authorization', `Bearer ${token[1]}`)

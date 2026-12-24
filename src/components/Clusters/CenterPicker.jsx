@@ -5,6 +5,7 @@ import styles from './CenterPicker.scss'
 
 export default function CenterPicker({ clusters, center = 'operations' }) {
   const [term, search] = useState('')
+  const native = c => center === 'operations' && c.nativeURL
   const title = center === 'operations' ? '运维' : '算力'
   const rows = clusters
     .filter(c =>
@@ -44,14 +45,16 @@ export default function CenterPicker({ clusters, center = 'operations' }) {
       <div className={styles.cards}>
         {rows.map(c => (
           <Link
-            key={c.name}
-            to={`/${center}/${c.name}/overview`}
+            key={native(c) || c.name}
+            to={native(c) || `/${center}/${c.name}/overview`}
             className={styles.card}
           >
             <div className={styles.title}>
               <Icon name="cluster" size={32} />
               <h2>{c.aliasName || c.name}</h2>
-              <span>{c.isHost ? '主集群' : '成员集群'}</span>
+              <span>
+                {native(c) ? '原生 K8s' : c.isHost ? '主集群' : '成员集群'}
+              </span>
             </div>
             {c.aliasName && <small>{c.name}</small>}
             <dl>
@@ -71,7 +74,7 @@ export default function CenterPicker({ clusters, center = 'operations' }) {
               </div>
             </dl>
             <footer>
-              <span>进入{title}中心</span>
+              <span>{native(c) ? '查看原生事件' : `进入${title}中心`}</span>
               <span aria-hidden="true">→</span>
             </footer>
           </Link>

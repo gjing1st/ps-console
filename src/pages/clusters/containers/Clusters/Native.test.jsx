@@ -1,4 +1,5 @@
 import React from 'react'
+import { MemoryRouter } from 'react-router-dom'
 import { render, unmountComponentAtNode } from 'react-dom'
 import { act, Simulate } from 'react-dom/test-utils'
 import { nativeCall, NativeDialog, NativeList } from './Native'
@@ -83,7 +84,12 @@ test('existing platform import does not call native enrollment', async () => {
 })
 test('reader sees no credential or detach buttons', async () => {
   await act(async () => {
-    render(<NativeList manage={false} />, root)
+    render(
+      <MemoryRouter>
+        <NativeList manage={false} />
+      </MemoryRouter>,
+      root
+    )
   })
   expect(document.body.textContent).toContain('east')
   expect(button('更新凭据')).toBeUndefined()

@@ -25,6 +25,7 @@ import ClusterLayout from '../containers/layout'
 import ListLayout from '../containers/Base/List'
 
 import Clusters from '../containers/Clusters'
+import NativeWorkspace from '../containers/Clusters/NativeWorkspace'
 import Overview from '../containers/Overview'
 import StorageClasses from '../containers/Storage/StorageClasses'
 import VolumeSnapshots from '../containers/Storage/VolumeSnapshots'
@@ -74,6 +75,11 @@ export default [
           to: '/clusters/default/overview',
           exact: true,
         },
+    exact: true,
+  },
+  {
+    path: '/clusters/native/:uid/:section',
+    component: NativeWorkspace,
     exact: true,
   },
   {

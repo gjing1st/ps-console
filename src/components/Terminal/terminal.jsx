@@ -76,6 +76,7 @@ export default class ContainerTerminal extends React.Component {
   }
 
   componentWillUnmount() {
+    this.disposed = true
     this.term.destroy()
     this.disconnect()
     this.removeResizeListener()
@@ -162,6 +163,17 @@ export default class ContainerTerminal extends React.Component {
 
   createWS() {
     return new SocketClient(this.props.websocketUrl, {
+      ...(this.props.singleSession
+        ? {
+            reopenLimit: 0,
+            onclose: () => {
+              if (this.disposed) return
+              this.disableTermStdin()
+              clearInterval(this.initTimer)
+              this.props.onDisconnect?.(this.first)
+            },
+          }
+        : {}),
       onmessage: this.onWSReceive,
       onerror: this.onWSError,
     })
@@ -169,7 +181,12 @@ export default class ContainerTerminal extends React.Component {
 
   onWSError = ex => {
     this.initTimer && clearInterval(this.initTimer)
-    this.fatal(ex.message)
+    if (this.disposed) return
+    this.fatal(
+      this.props.singleSession
+        ? '容器连接失败，请检查权限和容器状态'
+        : ex.message
+    )
   }
 
   onWSReceive = data => {

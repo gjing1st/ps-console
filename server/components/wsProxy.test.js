@@ -23,3 +23,22 @@ test('every upgrade uses its own cookie, including the first connection', () => 
   ])
   expect(proxy.listenerCount('proxyReqWs')).toBe(1)
 })
+
+test('native terminal preserves the browser host for the upstream origin check', () => {
+  const server = new EventEmitter()
+  const proxy = new EventEmitter()
+  const setHeader = jest.fn()
+  proxy.ws = req => proxy.emit('proxyReqWs', { setHeader }, req)
+  httpProxy.createProxyServer.mockReturnValue(proxy)
+  register({ server })
+  server.emit(
+    'upgrade',
+    {
+      url: '/kapis/native.panshu.io/v1alpha1/nativeclusters/test/terminal',
+      headers: { host: 'console:30880' },
+    },
+    {},
+    null
+  )
+  expect(setHeader).toHaveBeenCalledWith('host', 'console:30880')
+})
