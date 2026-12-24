@@ -15,6 +15,7 @@ export function useInventory(url, kind, namespace) {
         const page = await nativeCall('get', `${url}/resources`, {
           resource,
           ...(ns ? { namespace: ns } : {}),
+          ...(resource === kind ? { permissions: true } : {}),
           continue: token,
         })
         if (!active) return []

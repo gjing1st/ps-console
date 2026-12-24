@@ -235,3 +235,9 @@
 .panel .bar a {
   color: #08765b;
 }
+
+.actions:empty::before {
+  content: '只读';
+  color: #5f708a;
+  font-size: 12px;
+}

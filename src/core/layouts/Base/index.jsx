@@ -135,7 +135,9 @@ class BaseLayout extends Component {
           />
         )}
         <div className={styles.main}>{renderRoutes(this.routes)}</div>
-        {globals.user && <Tools />}
+        {globals.user && !location.pathname.startsWith('/clusters/native/') && (
+          <Tools />
+        )}
       </div>
     )
   }

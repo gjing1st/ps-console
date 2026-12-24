@@ -378,3 +378,31 @@ test('node metrics load only on demand for this member', async () => {
   expect(request.get.mock.calls.pop()[0]).toMatch(/test-id\/metrics$/)
   expect(root.textContent).toContain('200 m')
 })
+
+test('per-object permissions retain a named log grant without granting other sessions', async () => {
+  request.get.mockImplementation(async (url, params) => {
+    if (url.endsWith('/resources'))
+      return {
+        items:
+          params.resource === 'pods'
+            ? [
+                { ...pod, grants: { logs: true } },
+                { ...pod, name: 'other', uid: 'pod-2', grants: {} },
+              ]
+            : [],
+        grants: {},
+      }
+    return { items: [{ uid: 'test-id', name: 'demo-cluster', ready: true }] }
+  })
+  await show('pods')
+  expect(
+    request.get.mock.calls.some(
+      ([, p]) => p.resource === 'pods' && p.permissions
+    )
+  ).toBe(true)
+  expect(
+    [...root.querySelectorAll('button')].filter(b => b.textContent === '日志')
+  ).toHaveLength(1)
+  expect(button('终端')).toBeFalsy()
+  expect(button('删除')).toBeFalsy()
+})

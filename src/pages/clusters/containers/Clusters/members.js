@@ -6,6 +6,13 @@ export function platformMember(row) {
   return {
     ...row,
     mode,
+    description:
+      row.isHost &&
+      row.description?.startsWith(
+        'The description was created by KubeSphere automatically.'
+      )
+        ? '管理成员集群并同步平台资源'
+        : row.description,
     role: row.isHost ? 'host' : 'member',
     memberKey: `platform:${row.name}`,
     entry: `/clusters/${row.name}/overview`,
@@ -23,7 +30,7 @@ export function nativeMember(row) {
     connectionType: 'direct',
     memberKey: `native:${row.uid}`,
     entry: nativePath(row.uid),
-    description: row.issue || row.endpoint,
+    description: row.issue || '原生成员 · 直连 API',
   }
 }
 export function memberPage(platform, native, requested, limit = 10) {

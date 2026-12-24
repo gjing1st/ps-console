@@ -164,7 +164,18 @@ function Status({ row }) {
         'Progressing',
       ].includes(state)}
     >
-      {state || '—'}
+      {{
+        Ready: '就绪',
+        NotReady: '未就绪',
+        Running: '运行中',
+        Pending: '等待中',
+        Progressing: '更新中',
+        Failed: '失败',
+        Succeeded: '成功',
+        Unknown: '未知',
+      }[state] ||
+        state ||
+        '—'}
     </span>
   )
 }
@@ -601,6 +612,8 @@ function Inventory({ c, kind, url, ns, refresh, history, object, involved }) {
     }
   }
   function actions(row) {
+    const allowed = verb =>
+      row.grants ? !!row.grants[verb] : can(verb, row.namespace || '')
     const rowNS = row.namespace || ''
     const system = scoped && locked(rowNS)
     return (
@@ -611,22 +624,20 @@ function Inventory({ c, kind, url, ns, refresh, history, object, involved }) {
           <>
             {row.containerNames?.length > 0 && (
               <>
-                {can('logs', rowNS) && (
+                {allowed('logs') && (
                   <button onClick={() => open({ mode: '日志', row })}>
                     日志
                   </button>
                 )}
-                {can('terminal', rowNS) &&
-                  !system &&
-                  row.status === 'Running' && (
-                    <button onClick={() => open({ mode: '终端', row })}>
-                      终端
-                    </button>
-                  )}
+                {allowed('terminal') && !system && row.status === 'Running' && (
+                  <button onClick={() => open({ mode: '终端', row })}>
+                    终端
+                  </button>
+                )}
               </>
             )}
           </>
-        ) : kind === 'deployments' && can('scale', rowNS) && !system ? (
+        ) : kind === 'deployments' && allowed('scale') && !system ? (
           <button onClick={() => open({ mode: '扩缩容', row })}>扩缩容</button>
         ) : null}
         {system ||
@@ -640,7 +651,8 @@ function Inventory({ c, kind, url, ns, refresh, history, object, involved }) {
         (kind === 'configmaps' && row.name === 'kube-root-ca.crt') ? (
           '系统保护'
         ) : kind === 'nodes' ? (
-          can('update', rowNS) && (
+          allowed('get') &&
+          allowed('update') && (
             <button
               onClick={() =>
                 open({
@@ -655,14 +667,14 @@ function Inventory({ c, kind, url, ns, refresh, history, object, involved }) {
           )
         ) : (
           <>
-            {can('get', rowNS) && can('update', rowNS) && (
+            {allowed('get') && allowed('update') && (
               <button
                 onClick={() => open({ mode: '资源清单', verb: 'update', row })}
               >
                 YAML
               </button>
             )}
-            {can('delete', rowNS) && (
+            {allowed('delete') && (
               <button
                 onClick={() => open({ mode: '删除', verb: 'delete', row })}
               >
@@ -939,12 +951,20 @@ export default function NativeWorkspace({ match, location, history }) {
   return (
     <div className="ks-page">
       <div className="ks-page-side">
-        <Link className="margin-b12" to="/clusters">
-          ← 集群管理
-        </Link>
         <Selector
           value={c.name}
-          subtitle="原生 Kubernetes"
+          subtitle={
+            <span>
+              原生成员　
+              <Link
+                style={{ color: '#b3e8cd' }}
+                onClick={event => event.stopPropagation()}
+                to="/clusters"
+              >
+                集群管理
+              </Link>
+            </span>
+          }
           onNavigate={target => history.push(target)}
           onChange={name => history.push(`/clusters/${name}/overview`)}
         />
