@@ -214,3 +214,24 @@
   margin-bottom: 12px;
   overflow-wrap: anywhere;
 }
+
+.resourceName {
+  text-align: left;
+  color: #242e42;
+  font-weight: 600;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  overflow-wrap: anywhere;
+  &:hover,
+  &:focus {
+    color: #128668;
+  }
+}
+.panel dl {
+  margin-bottom: 18px;
+}
+.panel .bar a {
+  color: #08765b;
+}

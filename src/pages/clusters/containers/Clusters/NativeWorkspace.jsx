@@ -9,6 +9,7 @@ import { nativeCall, api, nativePath } from './nativeApi'
 import Selector from '../../components/Selector'
 import ProjectSelect from '../../components/ResourceTable/ProjectSelect'
 import { nativeNavigation, bannerProps } from './nativeNavigation'
+import { related } from './related'
 import { useInventory } from './nativeInventory'
 import Change from './Change'
 import styles from './workspace.scss'
@@ -465,7 +466,49 @@ function ProjectFilter({ projects, c, ns, kind, history }) {
   )
 }
 
-function Inventory({ c, kind, url, ns, refresh, history }) {
+function ResourceSummary({ c, kind, row, cols, ns }) {
+  const links = related(c.uid, kind, row, ns)
+  return (
+    <>
+      <dl>
+        {[
+          [t('NAME'), row.name],
+          ['UID', row.uid],
+          ['创建时间', date(row.created)],
+          ['状态 / 类型', row.status],
+          ...cols.map(([key, title]) => [title, field(row, key)]),
+        ].map(([title, value]) => (
+          <div key={title}>
+            <dt>{title}</dt>
+            <dd>{value ?? '—'}</dd>
+          </div>
+        ))}
+      </dl>
+      {links.length > 0 && (
+        <div className={styles.bar}>
+          <h3>关联资源</h3>
+          {links.map(link => (
+            <Link key={link.url} to={link.url}>
+              {labels[link.type]} · {link.name}
+            </Link>
+          ))}
+        </div>
+      )}
+      {row.namespace && kind !== 'events' && (
+        <Link
+          to={`${nativePath(
+            c.uid,
+            'events',
+            row.namespace
+          )}&involved=${encodeURIComponent(row.uid)}`}
+        >
+          查看关联事件
+        </Link>
+      )}
+    </>
+  )
+}
+function Inventory({ c, kind, url, ns, refresh, history, object, involved }) {
   const [query, search] = useState('')
   const [panel, open] = useState(null)
   const panelRef = React.useRef()
@@ -478,7 +521,7 @@ function Inventory({ c, kind, url, ns, refresh, history }) {
   const [limit, changeLimit] = useState(10)
   const [sort, order] = useState({})
   const scoped = scope(kind)
-  const { items, projects, missing, error, loading } = useInventory(
+  const { items, projects, missing, error, loading, grants } = useInventory(
     url,
     kind,
     scoped ? ns : ''
@@ -492,8 +535,12 @@ function Inventory({ c, kind, url, ns, refresh, history }) {
   const action = !events
   const locked = value => value.startsWith('kube-') || value === 'panshu-system'
   const panelNS = scoped ? panel?.row.namespace || ns : ''
+  const can = (actionName, namespace) =>
+    !grants?.[namespace] || !!grants[namespace][actionName]
   const rows = items.filter(
     r =>
+      (!object || r.name === object) &&
+      (!involved || r.involvedUID === involved) &&
       (!warnings || r.status === 'Warning') &&
       [r.name, r.object, r.reason, r.kind, r.namespace].some(v =>
         v?.toLowerCase().includes(query.trim().toLowerCase())
@@ -536,18 +583,22 @@ function Inventory({ c, kind, url, ns, refresh, history }) {
           <>
             {row.containerNames?.length > 0 && (
               <>
-                <button onClick={() => open({ mode: '日志', row })}>
-                  日志
-                </button>
-                {!system && row.status === 'Running' && (
-                  <button onClick={() => open({ mode: '终端', row })}>
-                    终端
+                {can('logs', rowNS) && (
+                  <button onClick={() => open({ mode: '日志', row })}>
+                    日志
                   </button>
                 )}
+                {can('terminal', rowNS) &&
+                  !system &&
+                  row.status === 'Running' && (
+                    <button onClick={() => open({ mode: '终端', row })}>
+                      终端
+                    </button>
+                  )}
               </>
             )}
           </>
-        ) : kind === 'deployments' && !system ? (
+        ) : kind === 'deployments' && can('scale', rowNS) && !system ? (
           <button onClick={() => open({ mode: '扩缩容', row })}>扩缩容</button>
         ) : null}
         {system ||
@@ -561,27 +612,35 @@ function Inventory({ c, kind, url, ns, refresh, history }) {
         (kind === 'configmaps' && row.name === 'kube-root-ca.crt') ? (
           '系统保护'
         ) : kind === 'nodes' ? (
-          <button
-            onClick={() =>
-              open({
-                mode: row.unschedulable ? '恢复调度' : '禁止调度',
-                verb: 'update',
-                row,
-              })
-            }
-          >
-            {row.unschedulable ? '恢复调度' : '禁止调度'}
-          </button>
+          can('update', rowNS) && (
+            <button
+              onClick={() =>
+                open({
+                  mode: row.unschedulable ? '恢复调度' : '禁止调度',
+                  verb: 'update',
+                  row,
+                })
+              }
+            >
+              {row.unschedulable ? '恢复调度' : '禁止调度'}
+            </button>
+          )
         ) : (
           <>
-            <button
-              onClick={() => open({ mode: '资源清单', verb: 'update', row })}
-            >
-              YAML
-            </button>
-            <button onClick={() => open({ mode: '删除', verb: 'delete', row })}>
-              删除
-            </button>
+            {can('get', rowNS) && can('update', rowNS) && (
+              <button
+                onClick={() => open({ mode: '资源清单', verb: 'update', row })}
+              >
+                YAML
+              </button>
+            )}
+            {can('delete', rowNS) && (
+              <button
+                onClick={() => open({ mode: '删除', verb: 'delete', row })}
+              >
+                删除
+              </button>
+            )}
           </>
         )}
       </span>
@@ -602,7 +661,14 @@ function Inventory({ c, kind, url, ns, refresh, history }) {
         <Avatar
           icon={ICON_TYPES[kind] || 'catalog'}
           iconSize={40}
-          title={events ? row.object : row.name}
+          title={
+            <button
+              className={styles.resourceName}
+              onClick={() => open({ mode: '资源详情', row })}
+            >
+              {events ? row.object : row.name}
+            </button>
+          }
           desc={events ? row.name : '-'}
         />
       ),
@@ -688,7 +754,9 @@ function Inventory({ c, kind, url, ns, refresh, history }) {
             </h3>
             <button onClick={() => open(null)}>关闭</button>
           </div>
-          {panel.verb ? (
+          {panel.mode === '资源详情' ? (
+            <ResourceSummary {...{ c, kind, cols, ns, row: panel.row }} />
+          ) : panel.verb ? (
             <Change
               key={panel.verb + (panel.row.uid || '')}
               kind={kind}
@@ -722,6 +790,12 @@ function Inventory({ c, kind, url, ns, refresh, history }) {
           以下项目无权访问或读取失败，未计入列表：{missing.join('、')}
         </p>
       )}
+      {(object || involved) && (
+        <p className={styles.notice}>
+          {object ? `资源名称 · ${object}` : `关联对象 UID · ${involved}`}　
+          <Link to={nativePath(c.uid, kind, ns)}>清除筛选</Link>
+        </p>
+      )}
       <BaseTable
         alwaysUpdate
         tableId={`native-${kind}`}
@@ -751,7 +825,12 @@ function Inventory({ c, kind, url, ns, refresh, history }) {
         }
         createText="创建 YAML"
         onCreate={
-          action && kind !== 'nodes' && (!scoped || (!locked(ns) && ns !== '*'))
+          action &&
+          !loading &&
+          !error &&
+          can('create', scoped ? ns : '') &&
+          kind !== 'nodes' &&
+          (!scoped || (!locked(ns) && ns !== '*'))
             ? () => open({ mode: '创建', verb: 'create', row: {} })
             : undefined
         }
@@ -812,7 +891,20 @@ export default function NativeWorkspace({ match, location, history }) {
         </section>
       </main>
     )
-  const properties = { c, kind, ns, to, url, refresh, history }
+  const params = new URLSearchParams(location.search)
+  const object = params.get('object')
+  const involved = kind === 'events' ? params.get('involved') : null
+  const properties = {
+    c,
+    kind,
+    ns,
+    to,
+    url,
+    refresh,
+    history,
+    object,
+    involved,
+  }
   const navs = nativeNavigation(to)
   const banner = bannerProps(navs, kind, history, to)
   const workload = ['deployments', 'statefulsets', 'daemonsets'].includes(kind)
@@ -875,7 +967,7 @@ export default function NativeWorkspace({ match, location, history }) {
             上次连接检查失败 · {c.issue}，请在集群管理重新检测。
           </p>
         )}
-        <div key={[uid, kind, ns, tick].join('/')}>
+        <div key={[uid, kind, ns, tick, object, involved].join('/')}>
           {kind === 'overview' ? (
             <div className={styles.page}>
               <Overview {...properties} />

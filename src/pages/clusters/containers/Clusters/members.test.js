@@ -1,3 +1,4 @@
+import { related } from './related'
 import { memberPage, platformMember } from './members'
 
 test('member pagination and entry are bound to registry and identity', () => {
@@ -24,4 +25,28 @@ test('member pagination and entry are bound to registry and identity', () => {
   })
   expect(memberPage(rows, [], 2).page).toBe(1)
   expect(platformMember({ isHost: true }).role).toBe('host')
+})
+
+test('references stay on the same member and use the actual claim namespace', () => {
+  expect(
+    related(
+      'test-id',
+      'persistentvolumes',
+      { claim: 'data', claimNamespace: 'ops' },
+      'default'
+    )[0].url
+  ).toBe(
+    '/clusters/native/test-id/persistentvolumeclaims?namespace=ops&object=data'
+  )
+  expect(
+    related(
+      'test-id',
+      'ingresses',
+      { services: ['web', 'web'], namespace: 'ops' },
+      '*'
+    )
+  ).toHaveLength(1)
+  expect(
+    related('test-id', 'events', { object: 'Secret/private' }, 'ops')
+  ).toEqual([])
 })

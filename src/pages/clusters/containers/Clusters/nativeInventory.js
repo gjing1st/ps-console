@@ -7,6 +7,7 @@ export function useInventory(url, kind, namespace) {
   const [state, set] = useState({ items: [], loading: true })
   useEffect(() => {
     let active = true
+    const grants = {}
     async function list(resource, ns) {
       const items = []
       let token = ''
@@ -17,6 +18,7 @@ export function useInventory(url, kind, namespace) {
           continue: token,
         })
         if (!active) return []
+        if (resource === kind) grants[ns || ''] = page.grants
         items.push(...page.items)
         token = page.continue
       } while (active && token)
@@ -53,7 +55,7 @@ export function useInventory(url, kind, namespace) {
       await Promise.all(
         Array.from({ length: Math.min(3, targets.length) }, next)
       )
-      if (active) set({ projects, items: rows, missing })
+      if (active) set({ projects, items: rows, missing, grants })
     }
     load().catch(e => {
       if (active) set(old => ({ ...old, loading: false, error: e.message }))

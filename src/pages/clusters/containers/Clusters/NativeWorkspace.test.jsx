@@ -328,3 +328,38 @@ test('all projects keeps the source namespace on pod log requests and reports pa
     request.get.mock.calls.find(([url]) => url.endsWith('/logs'))[1].namespace
   ).toBe('blue')
 })
+
+test('list only grants suppress write and session controls but allow scoped details', async () => {
+  request.get.mockImplementation(async (url, params) => {
+    if (url.endsWith('/resources'))
+      return {
+        items:
+          params.resource === 'pods'
+            ? [{ ...pod, node: 'node-a', claims: ['data'] }]
+            : [],
+        grants: {
+          logs: false,
+          terminal: false,
+          update: false,
+          delete: false,
+          create: false,
+        },
+      }
+    return { items: [{ uid: 'test-id', name: 'demo-cluster', ready: true }] }
+  })
+  await show('pods')
+  for (const name of ['日志', '终端', '删除', 'YAML', '创建 YAML'])
+    expect(button(name)).toBeFalsy()
+  act(() => {
+    Simulate.click(button('demo'))
+  })
+  for (const target of [
+    'nodes?namespace=alpha&object=node-a',
+    'persistentvolumeclaims?namespace=alpha&object=data',
+    'events?namespace=alpha&involved=pod-1',
+  ]) {
+    expect(
+      root.querySelector(`a[href="/clusters/native/test-id/${target}"]`)
+    ).toBeTruthy()
+  }
+})
