@@ -30,6 +30,7 @@
   h3 {
     font-size: 15px;
   }
+  &.panel,
   section,
   .card {
     display: block;
@@ -107,53 +108,19 @@
     border-color: #243147;
     padding: 6px 18px;
   }
-  .scroll {
-    overflow: auto;
-    margin: 16px -8px 0;
-  }
-  table {
-    width: 100%;
-    text-align: left;
-    border-collapse: collapse;
-    white-space: nowrap;
-    font-size: 13px;
-  }
-  th,
-  td {
-    padding: 12px;
-    border-bottom: 1px solid #edf1f5;
-  }
-  th {
-    background: #f4f7fa;
-    color: #55677c;
-  }
-  td {
-    max-width: 300px;
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
-  td:last-child {
-    white-space: nowrap;
-  }
-  td button {
-    padding: 4px 7px;
-    min-height: 26px;
-    border: 0;
-  }
-  tr:hover td {
-    background: #f9fbfd;
-  }
-  .state {
-    display: inline-block;
-    padding: 2px 8px;
-    border-radius: 5px;
-    background: #e6f6ee;
-    color: #116546;
-  }
-  .state[data-warn='true'] {
-    background: #fff0de;
-    color: #a14316;
-  }
+}
+.state {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 5px;
+  background: #e6f6ee;
+  color: #116546;
+}
+.state[data-warn='true'] {
+  background: #fff0de;
+  color: #a14316;
+}
+.page {
   .bar + .bar,
   .bar + div,
   .bar + pre {
@@ -204,4 +171,46 @@
 }
 .page section > p + .bar {
   margin-top: 12px;
+}
+
+.actions,
+.filter,
+.manual {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.actions button,
+.manual button {
+  color: #00785d;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  font-weight: 500;
+  padding: 0;
+  white-space: nowrap;
+}
+.actions button:hover {
+  text-decoration: underline;
+}
+.actions button:last-child:not(:only-child) {
+  color: #a04433;
+}
+.manual input {
+  background: white;
+  border: 1px solid #c7d4e0;
+  padding: 6px 12px;
+  border-radius: 4px;
+}
+.cell {
+  overflow-wrap: anywhere;
+}
+.notice {
+  padding: 10px 16px;
+  border-radius: 4px;
+  background: #fff5df;
+  color: #834d13;
+  margin-bottom: 12px;
+  overflow-wrap: anywhere;
 }

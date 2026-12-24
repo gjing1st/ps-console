@@ -1,8 +1,15 @@
 import React, { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import Nav from 'components/Layout/Nav'
-import ClusterTitle from '../../components/Selector/ClusterTitle'
+import Banner from 'components/Cards/Banner'
+import BaseTable from 'components/Tables/Base'
+import Avatar from 'components/Base/Avatar'
+import { ICON_TYPES } from 'utils/constants'
 import { nativeCall, api, nativePath } from './nativeApi'
+import ClusterTitle from '../../components/Selector/ClusterTitle'
+import ProjectSelect from '../../components/ResourceTable/ProjectSelect'
+import { nativeNavigation, bannerProps } from './nativeNavigation'
+import { useInventory } from './nativeInventory'
 import Change from './Change'
 import styles from './workspace.scss'
 
@@ -27,49 +34,6 @@ const labels = {
   customresourcedefinitions: '自定义资源定义',
   events: '事件',
 }
-function nativeNavigation(to) {
-  const leaf = (name, icon) => ({
-    name,
-    title: labels[name],
-    icon,
-    navPath: to(name),
-  })
-  const group = (name, title, icon, keys) => ({
-    name,
-    title,
-    icon,
-    children: keys.map(k => leaf(k)),
-  })
-  return [
-    {
-      cate: 'native',
-      items: [
-        leaf('overview', 'dashboard'),
-        leaf('nodes', 'nodes'),
-        leaf('namespaces', 'project'),
-        group('app-workloads', 'APPLICATION_WORKLOAD_PL', 'appcenter', [
-          'deployments',
-          'statefulsets',
-          'daemonsets',
-          'jobs',
-          'cronjobs',
-          'pods',
-          'services',
-        ]),
-        leaf('configmaps', 'hammer'),
-        group('network', 'NETWORK', 'earth', ['ingresses', 'networkpolicies']),
-        leaf('customresourcedefinitions', 'select'),
-        group('storage', 'STORAGE', 'database', [
-          'persistentvolumeclaims',
-          'persistentvolumes',
-          'storageclasses',
-        ]),
-        leaf('events', 'monitor'),
-      ],
-    },
-  ]
-}
-
 const scope = key =>
   ![
     'nodes',
@@ -463,58 +427,263 @@ function Scale({ url, ns, row, done }) {
     </div>
   )
 }
-function Inventory({ c, kind, url, ns, refresh }) {
+function ProjectFilter({ projects, c, ns, kind, history }) {
+  const [search, filter] = useState('')
+  const [draft, set] = useState(ns === '*' ? '' : ns)
+  const go = value => history.push(nativePath(c.uid, kind, value || '*'))
+  if (!projects)
+    return (
+      <form
+        className={styles.manual}
+        onSubmit={e => {
+          e.preventDefault()
+          if (valid(draft)) go(draft)
+        }}
+      >
+        <input
+          aria-label="命名空间"
+          placeholder="输入命名空间"
+          value={draft}
+          onChange={e => set(e.target.value)}
+        />
+        <button disabled={!valid(draft)}>切换</button>
+      </form>
+    )
+  const data = projects.filter(p => p.name.includes(search))
+  return (
+    <ProjectSelect
+      namespace={ns === '*' ? undefined : ns}
+      list={{
+        data,
+        total: data.length,
+        page: 1,
+        limit: Math.max(10, data.length),
+      }}
+      onChange={go}
+      onFetch={params => filter(params?.name || '')}
+    />
+  )
+}
+
+function Inventory({ c, kind, url, ns, refresh, history }) {
   const [query, search] = useState('')
-  const [pages, set] = useState([''])
   const [panel, open] = useState(null)
   const panelRef = React.useRef()
   useEffect(() => {
     if (panel) panelRef.current?.scrollIntoView?.({ block: 'nearest' })
   }, [panel])
   const [warnings, filter] = useState(false)
-  const token = pages[pages.length - 1]
-  const { result, error } = useData(`${url}/resources`, {
-    resource: kind,
-    ...(scope(kind) ? { namespace: ns } : {}),
-    continue: token,
-  })
+  const [selection, select] = useState([])
+  const [page, changePage] = useState(1)
+  const [limit, changeLimit] = useState(10)
+  const [sort, order] = useState({})
+  const scoped = scope(kind)
+  const { items, projects, missing, error, loading } = useInventory(
+    url,
+    kind,
+    scoped ? ns : ''
+  )
   const cols =
     columns[kind] ||
     (['daemonsets', 'statefulsets'].includes(kind)
       ? [['fraction', '就绪 / 期望']]
       : [])
-  const rows = (result?.items || []).filter(
+  const events = kind === 'events'
+  const action = !events
+  const locked = value => value.startsWith('kube-') || value === 'panshu-system'
+  const panelNS = scoped ? panel?.row.namespace || ns : ''
+  const rows = items.filter(
     r =>
       (!warnings || r.status === 'Warning') &&
-      [r.name, r.object, r.reason, r.kind].some(t =>
-        t?.toLowerCase().includes(query.trim().toLowerCase())
+      [r.name, r.object, r.reason, r.kind, r.namespace].some(v =>
+        v?.toLowerCase().includes(query.trim().toLowerCase())
       )
   )
-  const events = kind === 'events'
-  if (events) rows.sort((a, b) => new Date(b.last) - new Date(a.last))
-  function page(next) {
-    open(null)
-    set(next)
-    search('')
-  }
-  if (error)
-    return (
-      <section>
-        <p role="alert">{error}</p>
-        <button onClick={refresh}>重新加载</button>
-      </section>
+  if (sort.sortBy)
+    rows.sort(
+      (a, b) =>
+        String(a[sort.sortBy]).localeCompare(String(b[sort.sortBy])) *
+        (sort.ascending ? 1 : -1)
     )
-  if (!result) return <section>正在读取{labels[kind]}…</section>
-  const action = !events
-  const system =
-    scope(kind) && (ns.startsWith('kube-') || ns === 'panshu-system')
+  else
+    rows.sort(
+      (a, b) =>
+        new Date(events ? b.last : b.created) -
+        new Date(events ? a.last : a.created)
+    )
+  function fetchTable(params, isSearch) {
+    select([])
+    if (isSearch) {
+      search(params.name || '')
+      changePage(1)
+    } else if ('sortBy' in params) {
+      order(params)
+      changePage(1)
+    } else if (params.page === page && params.limit === limit) refresh()
+    else {
+      changePage(params.page || 1)
+      changeLimit(params.limit || limit)
+    }
+  }
+  function actions(row) {
+    const rowNS = row.namespace || ''
+    const system = scoped && locked(rowNS)
+    return (
+      <span className={styles.actions}>
+        {kind === 'namespaces' ? (
+          <Link to={nativePath(c.uid, 'pods', row.name)}>查看 Pod</Link>
+        ) : kind === 'pods' ? (
+          <>
+            {row.containerNames?.length > 0 && (
+              <>
+                <button onClick={() => open({ mode: '日志', row })}>
+                  日志
+                </button>
+                {!system && row.status === 'Running' && (
+                  <button onClick={() => open({ mode: '终端', row })}>
+                    终端
+                  </button>
+                )}
+              </>
+            )}
+          </>
+        ) : kind === 'deployments' && !system ? (
+          <button onClick={() => open({ mode: '扩缩容', row })}>扩缩容</button>
+        ) : null}
+        {system ||
+        (kind === 'namespaces' &&
+          (row.name === 'default' ||
+            row.name === 'panshu-system' ||
+            row.name.startsWith('kube-'))) ||
+        (kind === 'services' &&
+          rowNS === 'default' &&
+          row.name === 'kubernetes') ||
+        (kind === 'configmaps' && row.name === 'kube-root-ca.crt') ? (
+          '系统保护'
+        ) : kind === 'nodes' ? (
+          <button
+            onClick={() =>
+              open({
+                mode: row.unschedulable ? '恢复调度' : '禁止调度',
+                verb: 'update',
+                row,
+              })
+            }
+          >
+            {row.unschedulable ? '恢复调度' : '禁止调度'}
+          </button>
+        ) : (
+          <>
+            <button
+              onClick={() => open({ mode: '资源清单', verb: 'update', row })}
+            >
+              YAML
+            </button>
+            <button onClick={() => open({ mode: '删除', verb: 'delete', row })}>
+              删除
+            </button>
+          </>
+        )}
+      </span>
+    )
+  }
+  const tableColumns = [
+    {
+      title: events ? '关联对象' : t('NAME'),
+      dataIndex: 'name',
+      sorter: true,
+      sortOrder:
+        sort.sortBy === 'name'
+          ? sort.ascending
+            ? 'ascend'
+            : 'descend'
+          : false,
+      render: (_, row) => (
+        <Avatar
+          icon={ICON_TYPES[kind] || 'catalog'}
+          iconSize={40}
+          title={events ? row.object : row.name}
+          desc={events ? row.name : '-'}
+        />
+      ),
+    },
+    {
+      title: kind === 'storageclasses' ? '供应商' : '状态 / 类型',
+      dataIndex: 'status',
+      render: (_, row) => <Status row={row} />,
+    },
+    ...cols.map(([key, title]) => ({
+      title,
+      dataIndex: key,
+      isHideable: true,
+      render: (_, row) => (
+        <span className={styles.cell}>{field(row, key)}</span>
+      ),
+    })),
+    ...(scoped
+      ? [
+          {
+            title: t('PROJECT'),
+            dataIndex: 'namespace',
+            isHideable: true,
+            render: v => <Link to={nativePath(c.uid, kind, v)}>{v}</Link>,
+          },
+        ]
+      : []),
+    ...(!events
+      ? [
+          {
+            title: '创建时间',
+            dataIndex: 'created',
+            isHideable: true,
+            render: date,
+          },
+          {
+            title: '操作',
+            key: 'actions',
+            dataIndex: 'uid',
+            render: (_, row) => actions(row),
+          },
+        ]
+      : []),
+  ]
+  function exportSelected() {
+    const data = items.filter(r => selection.includes(r.uid))
+    const link = document.createElement('a')
+    link.href = URL.createObjectURL(
+      new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
+    )
+    link.download = `${c.name}-${kind}.json`
+    link.click()
+    URL.revokeObjectURL(link.href)
+  }
+  const customFilter =
+    scoped || events ? (
+      <div className={styles.filter}>
+        <ProjectFilter {...{ projects, c, ns, kind, history }} />
+        {events && (
+          <label>
+            <input
+              type="checkbox"
+              checked={warnings}
+              onChange={e => {
+                filter(e.target.checked)
+                changePage(1)
+                select([])
+              }}
+            />{' '}
+            仅警告
+          </label>
+        )}
+      </div>
+    ) : null
   return (
     <>
       {panel && (
-        <section ref={panelRef}>
+        <section className={`${styles.page} ${styles.panel}`} ref={panelRef}>
           <div className={styles.bar}>
             <h3>
-              {panel.mode} · {c.name} / {scope(kind) ? ns : '集群范围'} /{' '}
+              {panel.mode} · {c.name} / {panelNS || '集群范围'} /{' '}
               {panel.row.name || labels[kind]}
             </h3>
             <button onClick={() => open(null)}>关闭</button>
@@ -524,7 +693,7 @@ function Inventory({ c, kind, url, ns, refresh }) {
               key={panel.verb + (panel.row.uid || '')}
               kind={kind}
               url={url}
-              namespace={scope(kind) ? ns : ''}
+              namespace={panelNS}
               row={panel.row}
               verb={panel.verb}
               done={refresh}
@@ -532,168 +701,61 @@ function Inventory({ c, kind, url, ns, refresh }) {
           ) : panel.mode === '扩缩容' ? (
             <Scale
               key={panel.row.uid}
-              {...{ url, ns, row: panel.row, done: refresh }}
+              {...{ url, ns: panelNS, row: panel.row, done: refresh }}
             />
           ) : (
             <PodPanel
               key={panel.mode + panel.row.uid}
-              {...{ url, ns, ...panel }}
+              {...{ url, ns: panelNS, ...panel }}
             />
           )}
         </section>
       )}
-      <section>
-        <div className={styles.bar}>
-          <h3>
-            {scope(kind) ? ns : '集群范围'} · {rows.length} 条
-          </h3>
-          {action && kind !== 'nodes' && !system && (
-            <button
-              className={styles.primary}
-              onClick={() => open({ mode: '创建', verb: 'create', row: {} })}
-            >
-              创建 YAML
-            </button>
-          )}
-          {events && (
-            <label>
-              <input
-                type="checkbox"
-                checked={warnings}
-                onChange={e => filter(e.target.checked)}
-              />{' '}
-              仅警告
-            </label>
-          )}
-          <input
-            aria-label="搜索当前页"
-            placeholder={events ? '搜索对象或原因' : '搜索当前页'}
-            value={query}
-            onChange={e => search(e.target.value)}
-          />
-        </div>
-        <div className={styles.scroll}>
-          <table>
-            <thead>
-              <tr>
-                <th>{events ? '关联对象' : '名称'}</th>
-                <th>{kind === 'storageclasses' ? '供应商' : '状态 / 类型'}</th>
-                {cols.map(([k, label]) => (
-                  <th key={k}>{label}</th>
-                ))}
-                {!events && <th>创建时间</th>}
-                {action && <th>操作</th>}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map(row => (
-                <tr key={row.uid}>
-                  <td>
-                    <b>{events ? row.object : row.name}</b>
-                  </td>
-                  <td>
-                    <Status row={row} />
-                  </td>
-                  {cols.map(([k]) => (
-                    <td key={k}>{field(row, k)}</td>
-                  ))}
-                  {!events && <td>{date(row.created)}</td>}
-                  {action && (
-                    <td>
-                      {kind === 'namespaces' ? (
-                        <Link to={nativePath(c.uid, 'pods', row.name)}>
-                          查看 Pod
-                        </Link>
-                      ) : kind === 'pods' ? (
-                        <>
-                          {row.containerNames?.length > 0 && (
-                            <>
-                              <button
-                                onClick={() => open({ mode: '日志', row })}
-                              >
-                                日志
-                              </button>
-                              {!system && row.status === 'Running' && (
-                                <button
-                                  onClick={() => open({ mode: '终端', row })}
-                                >
-                                  终端
-                                </button>
-                              )}
-                            </>
-                          )}
-                        </>
-                      ) : kind === 'deployments' && !system ? (
-                        <button onClick={() => open({ mode: '扩缩容', row })}>
-                          扩缩容
-                        </button>
-                      ) : null}
-                      {system ||
-                      (kind === 'namespaces' &&
-                        (row.name === 'default' ||
-                          row.name === 'panshu-system' ||
-                          row.name.startsWith('kube-'))) ||
-                      (kind === 'services' &&
-                        ns === 'default' &&
-                        row.name === 'kubernetes') ||
-                      (kind === 'configmaps' &&
-                        row.name === 'kube-root-ca.crt') ? (
-                        '系统保护'
-                      ) : kind === 'nodes' ? (
-                        <button
-                          onClick={() =>
-                            open({
-                              mode: row.unschedulable ? '恢复调度' : '禁止调度',
-                              verb: 'update',
-                              row,
-                            })
-                          }
-                        >
-                          {row.unschedulable ? '恢复调度' : '禁止调度'}
-                        </button>
-                      ) : (
-                        <>
-                          <button
-                            onClick={() =>
-                              open({ mode: '资源清单', verb: 'update', row })
-                            }
-                          >
-                            YAML
-                          </button>
-                          <button
-                            onClick={() =>
-                              open({ mode: '删除', verb: 'delete', row })
-                            }
-                          >
-                            删除
-                          </button>
-                        </>
-                      )}
-                    </td>
-                  )}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        {!rows.length && (
-          <p>{query || warnings ? '当前页没有匹配结果' : '暂无资源'}</p>
-        )}
-        {(result.continue || pages.length > 1) && (
-          <div className={styles.bar}>
-            <button disabled={!token} onClick={() => page(pages.slice(0, -1))}>
-              上一页
-            </button>
-            第 {pages.length} 页
-            <button
-              disabled={!result.continue}
-              onClick={() => page([...pages, result.continue])}
-            >
-              下一页
-            </button>
-          </div>
-        )}
-      </section>
+
+      {error && (
+        <p className={styles.notice} role="alert">
+          {error}
+        </p>
+      )}
+      {missing?.length > 0 && (
+        <p className={styles.notice} role="status">
+          以下项目无权访问或读取失败，未计入列表：{missing.join('、')}
+        </p>
+      )}
+      <BaseTable
+        alwaysUpdate
+        tableId={`native-${kind}`}
+        module={kind}
+        rowKey="uid"
+        columns={tableColumns}
+        data={rows.slice((page - 1) * limit, page * limit)}
+        isLoading={loading}
+        showEmpty={false}
+        customFilter={customFilter}
+        searchType="name"
+        filters={{ name: query }}
+        placeholder={events ? '搜索对象或原因' : t('SEARCH')}
+        onFetch={fetchTable}
+        pagination={{ page, limit, total: rows.length }}
+        selectedRowKeys={selection}
+        onSelectRowKeys={select}
+        selectActions={[
+          { key: 'export', text: '导出所选摘要', onClick: exportSelected },
+        ]}
+        emptyText={
+          error
+            ? '读取失败，请核对项目权限'
+            : query || warnings
+            ? '没有匹配结果'
+            : '暂无资源'
+        }
+        createText="创建 YAML"
+        onCreate={
+          action && kind !== 'nodes' && (!scoped || (!locked(ns) && ns !== '*'))
+            ? () => open({ mode: '创建', verb: 'create', row: {} })
+            : undefined
+        }
+      />
     </>
   )
 }
@@ -728,14 +790,20 @@ function Scope({ ns, kind, c, history }) {
 }
 export default function NativeWorkspace({ match, location, history }) {
   const { uid, section: kind } = match.params
-  const ns = new URLSearchParams(location.search).get('namespace') || 'default'
+  const project =
+    new URLSearchParams(location.search).get('namespace') || 'default'
+  const ns = kind === 'overview' && project === '*' ? 'default' : project
   const [tick, reload] = useState(0)
   const { result, error } = useData(api, {}, tick)
   const c = result?.items?.find(r => r.uid === uid)
   const refresh = () => reload(v => v + 1)
   const to = k => nativePath(uid, k, ns)
   const url = `${api}/${uid}`
-  if (!c || !valid(ns) || !Object.prototype.hasOwnProperty.call(labels, kind))
+  if (
+    !c ||
+    (ns !== '*' && !valid(ns)) ||
+    !Object.prototype.hasOwnProperty.call(labels, kind)
+  )
     return (
       <main className={styles.page}>
         <section>
@@ -744,7 +812,10 @@ export default function NativeWorkspace({ match, location, history }) {
         </section>
       </main>
     )
-  const properties = { c, kind, ns, to, url, refresh }
+  const properties = { c, kind, ns, to, url, refresh, history }
+  const navs = nativeNavigation(to)
+  const banner = bannerProps(navs, kind, history, to)
+  const workload = ['deployments', 'statefulsets', 'daemonsets'].includes(kind)
   return (
     <div className="ks-page">
       <div className="ks-page-side">
@@ -758,41 +829,58 @@ export default function NativeWorkspace({ match, location, history }) {
         <Nav
           key={`${uid}/${kind}`}
           className="ks-page-nav"
-          navs={nativeNavigation(to)}
+          navs={navs}
           match={{ url: `/clusters/native/${uid}` }}
           location={{ pathname: `/clusters/native/${uid}/${kind}` }}
         />
       </div>
-      <main className={`ks-page-main ${styles.page}`}>
-        <header>
-          <div>
-            <small>
-              <Link to="/clusters">集群管理</Link>　/　{c.name}　/　
-              {c.kubernetesVersion}
-            </small>
-            <h1>{labels[kind]}</h1>
+      <main className="ks-page-main">
+        {kind === 'overview' ? (
+          <div className={styles.page}>
+            <header>
+              <div>
+                <small>
+                  <Link to="/clusters">集群管理</Link>　/　{c.name}　/　
+                  {c.kubernetesVersion}
+                </small>
+                <h1>{labels[kind]}</h1>
+              </div>
+              {result.items.length > 1 && (
+                <select
+                  aria-label="切换原生集群"
+                  value={uid}
+                  onChange={e => history.push(nativePath(e.target.value, kind))}
+                >
+                  {result.items.map(r => (
+                    <option key={r.uid} value={r.uid}>
+                      {r.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {(scope(kind) || kind === 'overview') && (
+                <Scope key={uid + ns + kind} {...{ ns, kind, c, history }} />
+              )}
+              <Link to="/operations">运维中心</Link>
+              <button className={styles.primary} onClick={refresh}>
+                刷新
+              </button>
+            </header>
           </div>
-          {result.items.length > 1 && (
-            <select
-              aria-label="切换原生集群"
-              value={uid}
-              onChange={e => history.push(nativePath(e.target.value, kind))}
-            >
-              {result.items.map(r => (
-                <option key={r.uid} value={r.uid}>
-                  {r.name}
-                </option>
-              ))}
-            </select>
-          )}
-          {(scope(kind) || kind === 'overview') && (
-            <Scope key={uid + ns + kind} {...{ ns, kind, c, history }} />
-          )}
-          <Link to="/operations">运维中心</Link>
-          <button className={styles.primary} onClick={refresh}>
-            刷新
-          </button>
-        </header>
+        ) : (
+          <Banner
+            module={kind}
+            title={banner.title || labels[kind]}
+            description={
+              workload
+                ? t('WORKLOAD_DESC')
+                : kind === 'namespaces'
+                ? '项目对应原生 Kubernetes 命名空间。'
+                : `${c.name} · 原生 Kubernetes · ${labels[kind]}`
+            }
+            tabs={banner.tabs}
+          />
+        )}
         {!c.ready && (
           <p role="alert">
             上次连接检查失败 · {c.issue}，请在集群管理重新检测。
@@ -800,7 +888,9 @@ export default function NativeWorkspace({ match, location, history }) {
         )}
         <div key={[uid, kind, ns, tick].join('/')}>
           {kind === 'overview' ? (
-            <Overview {...properties} />
+            <div className={styles.page}>
+              <Overview {...properties} />
+            </div>
           ) : (
             <Inventory {...properties} />
           )}

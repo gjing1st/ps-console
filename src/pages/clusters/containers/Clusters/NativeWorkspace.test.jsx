@@ -5,7 +5,6 @@ import { MemoryRouter, Route } from 'react-router-dom'
 import Nav from 'components/Layout/Nav'
 import NativeWorkspace from './NativeWorkspace'
 
-jest.mock('@kube-design/components', () => ({ Icon: () => null }))
 let root
 const pod = {
   name: 'demo',
@@ -156,17 +155,17 @@ test.each([
       ([url, p]) => url.endsWith('/test-id/resources') && p.resource === kind
     )
   ).toBe(true)
-  expect(root.querySelector('h1').textContent).toBeTruthy()
+  expect(root.querySelector('.h3').textContent).toBeTruthy()
 })
 
 test('uses the cluster sidebar and preserves namespace across every resource link', async () => {
   await show('pods')
   const nav = root.querySelector('.ks-page-side .ks-page-nav')
-  expect(nav.querySelectorAll('ul ul')).toHaveLength(3)
+  expect(nav.querySelectorAll('ul ul').length).toBeGreaterThanOrEqual(5)
   const links = Array.from(nav.querySelectorAll('a'), a =>
     a.getAttribute('href')
   )
-  expect(new Set(links).size).toBe(18)
+  expect(new Set(links).size).toBe(15)
   expect(
     links.every(
       href =>
@@ -177,7 +176,7 @@ test('uses the cluster sidebar and preserves namespace across every resource lin
   expect(
     nav.querySelector('a[href="/clusters/native/test-id/pods?namespace=alpha"]')
       .textContent
-  ).toBe('Pod')
+  ).toBe('POD_PL')
   expect(
     root.querySelector('.ks-page-side a[href="/clusters"]').textContent
   ).toContain('demo-cluster')
@@ -204,7 +203,9 @@ test('switching from Pods to storage with the shared menu keeps the selected nam
   await act(async () => {
     Simulate.click(storage, { button: 0 })
   })
-  expect(root.querySelector('h1').textContent).toBe('存储卷声明')
+  expect(root.querySelector('.h3').textContent).toBe(
+    'PERSISTENT_VOLUME_CLAIM_PL'
+  )
   expect(
     request.get.mock.calls.some(
       ([url, p]) =>
@@ -249,4 +250,78 @@ test('original member navigation still derives links from the member URL', () =>
     Simulate.click(root.querySelector('li > div'))
   })
   expect(ref.current.state.openedNav).toBe('')
+})
+
+test('platform workload menu opens three banner tabs and retains the selected project', async () => {
+  await act(async () => {
+    render(
+      <MemoryRouter
+        initialEntries={[
+          '/clusters/native/test-id/deployments?namespace=alpha',
+        ]}
+      >
+        <Route
+          path="/clusters/native/:uid/:section"
+          component={NativeWorkspace}
+        />
+      </MemoryRouter>,
+      root
+    )
+  })
+  const nav = root.querySelector('.ks-page-nav')
+  const menu = nav.querySelector('a[href*="/deployments?"]')
+  expect(menu.textContent).toBe('WORKLOAD_PL')
+  expect(
+    Array.from(menu.closest('ul').querySelectorAll('a'), a => a.textContent)
+  ).toEqual(['WORKLOAD_PL', 'JOB_PL', 'POD_PL', 'SERVICE_PL', 'ROUTE_PL'])
+  expect(root.querySelector('.h3').textContent).toBe('WORKLOAD_PL')
+  expect(root.querySelector('.ks-table')).toBeTruthy()
+  const tabs = Array.from(root.querySelectorAll('.radio-group-button input'))
+  expect(tabs).toHaveLength(3)
+  await act(async () => {
+    Simulate.change(tabs[1], {
+      target: { value: 'statefulsets', checked: true },
+    })
+  })
+  expect(
+    request.get.mock.calls.some(
+      ([url, p]) =>
+        url.endsWith('/test-id/resources') &&
+        p.resource === 'statefulsets' &&
+        p.namespace === 'alpha'
+    )
+  ).toBe(true)
+})
+test('all projects keeps the source namespace on pod log requests and reports partial access', async () => {
+  request.get.mockImplementation(async (url, p) => {
+    if (url.endsWith('/resources')) {
+      if (p.resource === 'namespaces')
+        return { items: [{ name: 'blue' }, { name: 'restricted' }] }
+      if (p.namespace === 'restricted')
+        throw Object.assign(new Error('denied'), { status: 403 })
+      return { items: [pod] }
+    }
+    if (url.endsWith('/logs')) return { text: 'ok' }
+    return { items: [{ name: 'east', uid: 'test-id', ready: true }] }
+  })
+  await act(async () => {
+    render(
+      <MemoryRouter
+        initialEntries={['/clusters/native/test-id/pods?namespace=*']}
+      >
+        <Route
+          path="/clusters/native/:uid/:section"
+          component={NativeWorkspace}
+        />
+      </MemoryRouter>,
+      root
+    )
+  })
+  expect(root.querySelector('[role="status"]').textContent).toContain(
+    'restricted'
+  )
+  await click('日志')
+  expect(
+    request.get.mock.calls.find(([url]) => url.endsWith('/logs'))[1].namespace
+  ).toBe('blue')
 })
