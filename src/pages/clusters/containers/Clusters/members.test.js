@@ -1,0 +1,27 @@
+import { memberPage, platformMember } from './members'
+
+test('member pagination and entry are bound to registry and identity', () => {
+  const rows = Array.from({ length: 10 }, (_, i) => ({
+    name: `east${i}`,
+    connectionType: 'proxy',
+  }))
+  const native = [{ name: 'east0', uid: 'u', ready: true }]
+  expect(memberPage(rows, native, 1).items[0]).toMatchObject({
+    mode: 'enhanced',
+    connectionType: 'proxy',
+    entry: '/clusters/east0/overview',
+  })
+  expect(memberPage(rows, native, 2)).toMatchObject({
+    page: 2,
+    total: 11,
+    items: [
+      {
+        memberKey: 'native:u',
+        role: 'member',
+        entry: '/clusters/native/u/overview?namespace=default',
+      },
+    ],
+  })
+  expect(memberPage(rows, [], 2).page).toBe(1)
+  expect(platformMember({ isHost: true }).role).toBe('host')
+})

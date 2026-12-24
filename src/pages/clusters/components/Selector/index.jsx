@@ -16,9 +16,9 @@
  * along with KubeSphere Console.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-import SelectModal from 'clusters/components/Modals/ClusterSelect'
 import PropTypes from 'prop-types'
 import React from 'react'
+import SelectModal from '../Modals/ClusterSelect'
 
 import ClusterTitle from './ClusterTitle'
 
@@ -63,14 +63,21 @@ export default class Selector extends React.Component {
       <div>
         <ClusterTitle
           value={value}
-          subtitle={t('CLUSTER')}
-          onClick={globals.app.isMultiCluster ? this.showSelect : null}
+          subtitle={this.props.subtitle || t('CLUSTER')}
+          onClick={
+            typeof globals !== 'undefined' && globals.app?.isMultiCluster
+              ? this.showSelect
+              : null
+          }
         />
-        <SelectModal
-          visible={showSelect}
-          onChange={this.handleSelect}
-          onCancel={this.hideSelect}
-        />
+        {showSelect && (
+          <SelectModal
+            onNavigate={this.props.onNavigate}
+            visible={showSelect}
+            onChange={this.handleSelect}
+            onCancel={this.hideSelect}
+          />
+        )}
       </div>
     )
   }

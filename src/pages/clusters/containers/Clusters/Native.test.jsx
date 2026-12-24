@@ -86,7 +86,18 @@ test('reader sees no credential or detach buttons', async () => {
   await act(async () => {
     render(
       <MemoryRouter>
-        <NativeList manage={false} />
+        <NativeList manage={false}>
+          {(rows, actions) =>
+            rows.map(row => (
+              <div key={row.uid}>
+                {row.name}
+                {actions(row).map(a => (
+                  <button key={a.key}>{a.text}</button>
+                ))}
+              </div>
+            ))
+          }
+        </NativeList>
       </MemoryRouter>,
       root
     )

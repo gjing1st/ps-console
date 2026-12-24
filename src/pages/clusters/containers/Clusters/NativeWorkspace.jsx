@@ -6,7 +6,7 @@ import BaseTable from 'components/Tables/Base'
 import Avatar from 'components/Base/Avatar'
 import { ICON_TYPES } from 'utils/constants'
 import { nativeCall, api, nativePath } from './nativeApi'
-import ClusterTitle from '../../components/Selector/ClusterTitle'
+import Selector from '../../components/Selector'
 import ProjectSelect from '../../components/ResourceTable/ProjectSelect'
 import { nativeNavigation, bannerProps } from './nativeNavigation'
 import { useInventory } from './nativeInventory'
@@ -819,13 +819,15 @@ export default function NativeWorkspace({ match, location, history }) {
   return (
     <div className="ks-page">
       <div className="ks-page-side">
-        <Link
-          to="/clusters"
-          title="返回集群管理"
-          aria-label={`返回集群管理 · ${c.name}`}
-        >
-          <ClusterTitle value={c.name} subtitle="原生 Kubernetes" />
+        <Link className="margin-b12" to="/clusters">
+          ← 集群管理
         </Link>
+        <Selector
+          value={c.name}
+          subtitle="原生 Kubernetes"
+          onNavigate={target => history.push(target)}
+          onChange={name => history.push(`/clusters/${name}/overview`)}
+        />
         <Nav
           key={`${uid}/${kind}`}
           className="ks-page-nav"
@@ -845,19 +847,6 @@ export default function NativeWorkspace({ match, location, history }) {
                 </small>
                 <h1>{labels[kind]}</h1>
               </div>
-              {result.items.length > 1 && (
-                <select
-                  aria-label="切换原生集群"
-                  value={uid}
-                  onChange={e => history.push(nativePath(e.target.value, kind))}
-                >
-                  {result.items.map(r => (
-                    <option key={r.uid} value={r.uid}>
-                      {r.name}
-                    </option>
-                  ))}
-                </select>
-              )}
               {(scope(kind) || kind === 'overview') && (
                 <Scope key={uid + ns + kind} {...{ ns, kind, c, history }} />
               )}

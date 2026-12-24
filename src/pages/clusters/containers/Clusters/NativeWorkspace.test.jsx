@@ -179,7 +179,10 @@ test('uses the cluster sidebar and preserves namespace across every resource lin
   ).toBe('POD_PL')
   expect(
     root.querySelector('.ks-page-side a[href="/clusters"]').textContent
-  ).toContain('demo-cluster')
+  ).toContain('集群管理')
+  expect(root.querySelector('.ks-page-side .h6').textContent).toBe(
+    'demo-cluster'
+  )
 })
 
 test('switching from Pods to storage with the shared menu keeps the selected namespace', async () => {

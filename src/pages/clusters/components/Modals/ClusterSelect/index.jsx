@@ -24,6 +24,11 @@ import FilterInput from 'components/Tables/Base/FilterInput'
 import { Modal, ScrollLoad } from 'components/Base'
 import ClusterStore from 'stores/cluster'
 import Card from './Card'
+import { NativeList } from '../../../containers/Clusters/Native'
+import {
+  nativeMember,
+  platformMember,
+} from '../../../containers/Clusters/members'
 
 import styles from './index.scss'
 
@@ -32,7 +37,7 @@ export default class ClusterSelectModal extends React.Component {
   constructor(props) {
     super(props)
     this.store = new ClusterStore()
-    this.state = { filters: {} }
+    this.state = { filters: {}, version: 0 }
   }
 
   get columns() {
@@ -51,7 +56,11 @@ export default class ClusterSelectModal extends React.Component {
   }
 
   fetchData = params => {
-    this.store.fetchList({ ...params })
+    return this.store.fetchListByUser(
+      params?.more
+        ? { ...this.state.filters, ...params }
+        : params || this.state.filters
+    )
   }
 
   handleSearch = name => {
@@ -59,6 +68,7 @@ export default class ClusterSelectModal extends React.Component {
   }
 
   handleRefresh = () => {
+    this.setState(s => ({ version: s.version + 1 }))
     this.fetchData()
   }
 
@@ -104,18 +114,36 @@ export default class ClusterSelectModal extends React.Component {
           </Columns>
         </div>
         <div className={styles.list}>
-          <ScrollLoad
-            wrapperClassName={styles.listWrapper}
-            data={toJS(data)}
-            total={total}
-            page={page}
-            loading={isLoading}
-            onFetch={this.fetchData}
-          >
-            {data.map(item => (
-              <Card key={item.uid} data={item} onEnter={this.handleOnEnter} />
-            ))}
-          </ScrollLoad>
+          <NativeList filters={this.state.filters} version={this.state.version}>
+            {rows => (
+              <ScrollLoad
+                wrapperClassName={styles.listWrapper}
+                data={[...rows, ...toJS(data)]}
+                total={total + rows.length}
+                page={page}
+                loading={isLoading}
+                onFetch={this.fetchData}
+              >
+                {rows.map(nativeMember).map(item => (
+                  <Card
+                    key={item.memberKey}
+                    data={item}
+                    onEnter={() => {
+                      onCancel()
+                      this.props.onNavigate(item.entry)
+                    }}
+                  />
+                ))}
+                {data.map(platformMember).map(item => (
+                  <Card
+                    key={item.uid}
+                    data={item}
+                    onEnter={this.handleOnEnter}
+                  />
+                ))}
+              </ScrollLoad>
+            )}
+          </NativeList>
         </div>
       </Modal>
     )

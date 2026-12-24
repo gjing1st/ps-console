@@ -42,20 +42,31 @@ export default class ClusterCard extends React.Component {
         description: t('KUBERNETES_VERSION'),
       },
       {
-        title: data.provider ?? '-',
-        description: t('PROVIDER'),
+        title: data.isHost
+          ? '主集群'
+          : data.mode === 'native'
+          ? '原生 Kubernetes'
+          : '磐枢增强',
+        description: '接入方式',
         className: styles.provider,
         withDomTitle: true,
       },
       {
-        title: data.createTime
-          ? getLocalTime(data.createTime).format(`YYYY-MM-DD HH:mm:ss`)
-          : '-',
-        description: t('CREATION_TIME'),
+        title:
+          data.mode === 'native'
+            ? data.ready
+              ? '检测通过'
+              : '检测失败'
+            : data.createTime
+            ? getLocalTime(data.createTime).format(`YYYY-MM-DD HH:mm:ss`)
+            : '-',
+        description: data.mode === 'native' ? '连接状态' : t('CREATION_TIME'),
       },
     ]
 
-    const title = <ClusterTitle cluster={data} />
+    const title = (
+      <ClusterTitle noStatus={data.mode === 'native'} cluster={data} />
+    )
 
     return (
       <List.Item

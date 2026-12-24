@@ -34,6 +34,7 @@ module.exports = {
     '^src(.*)$': '<rootDir>/src$1',
     '^scss(.*)$': '<rootDir>/src/scss$1',
     '^components(.*)$': '<rootDir>/src/components$1',
+    '^clusters/(.*)$': '<rootDir>/src/pages/clusters/$1',
     '^layouts(.*)$': '<rootDir>/src/layouts$1',
     '^stores(.*)$': '<rootDir>/src/stores$1',
     '^utils(.*)$': '<rootDir>/src/utils$1',

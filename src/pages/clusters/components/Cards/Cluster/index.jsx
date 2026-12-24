@@ -79,6 +79,7 @@ export default class ClusterCard extends React.Component {
 
   render() {
     const { data } = this.props
+    const native = data.mode === 'native'
     const expiredDay = data.expiredDay
     const isExpired = expiredDay && expiredDay < 0
     const willExpired = expiredDay && expiredDay <= 10 && expiredDay >= 0
@@ -97,6 +98,7 @@ export default class ClusterCard extends React.Component {
                   : data
               }
               onClick={this.handleClick}
+              noStatus={native}
               isExpired={isExpired}
             />
           </Column>
@@ -111,8 +113,14 @@ export default class ClusterCard extends React.Component {
           </Column>
           <Column className="is-2">
             <Text
-              title={getDomTitle(data.provider || '-')}
-              description={t('PROVIDER')}
+              title={
+                data.isHost
+                  ? getDomTitle(data.provider || '-')
+                  : native
+                  ? '原生 Kubernetes'
+                  : '磐枢增强'
+              }
+              description={data.isHost ? t('PROVIDER') : '接入方式'}
             />
           </Column>
           <Column className="is-2">
@@ -129,10 +137,10 @@ export default class ClusterCard extends React.Component {
               />
             ) : (
               <Text
-                title={getLocalTime(data.createTime).format(
-                  `YYYY-MM-DD HH:mm:ss`
-                )}
-                description={t('CREATION_TIME')}
+                title={getLocalTime(
+                  native ? data.checkedAt : data.createTime
+                ).format(`YYYY-MM-DD HH:mm:ss`)}
+                description={native ? '最近检测' : t('CREATION_TIME')}
               />
             )}
           </Column>
@@ -140,7 +148,16 @@ export default class ClusterCard extends React.Component {
             {this.renderMore(data)}
           </Column>
         </Columns>
-        <Status data={data} sync={this.props.sync} />
+        {native ? (
+          <div className="margin-t12">
+            <span className={data.ready ? 'text-success' : 'text-danger'}>
+              {data.ready ? '检测通过' : data.issue || '检测失败'}
+            </span>{' '}
+            · {data.endpoint}
+          </div>
+        ) : (
+          <Status data={data} sync={this.props.sync} />
+        )}
       </li>
     )
   }

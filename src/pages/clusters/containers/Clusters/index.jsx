@@ -28,6 +28,7 @@ import ClusterStore from 'stores/cluster'
 import { trigger } from 'utils/action'
 
 import EditBasicInfoModal from 'clusters/components/Modals/EditBasicInfo'
+import { memberPage } from './members'
 import { NativeDialog, NativeList } from './Native'
 import styles from './index.scss'
 
@@ -42,6 +43,7 @@ class Clusters extends React.Component {
     this.hostStore = new ClusterStore()
     this.state = {
       filters: {},
+      page: 1,
       nativeVersion: 0,
       dialog: null,
     }
@@ -77,7 +79,7 @@ class Clusters extends React.Component {
   fetchData = (params = {}) => {
     this.store.fetchListByUser({
       ...params,
-      limit: 10,
+      limit: -1,
       labelSelector: '!cluster-role.kubesphere.io/host',
     })
   }
@@ -129,7 +131,7 @@ class Clusters extends React.Component {
   }
 
   handlePagination = page => {
-    this.fetchData({ page })
+    this.setState({ page })
   }
 
   handleRefresh = () => {
@@ -138,6 +140,7 @@ class Clusters extends React.Component {
   }
 
   handleSearch = params => {
+    this.setState({ page: 1 })
     this.fetchData(params)
     this.fetchHostData(params)
   }
@@ -190,8 +193,13 @@ class Clusters extends React.Component {
     return actions.filter(action => action.show)
   }
 
-  renderList() {
-    const { data, page, total, limit, filters, isLoading } = this.store.list
+  renderList(native, actions) {
+    const { data: platform, filters, isLoading } = this.store.list
+    const { items: data, page, total, limit } = memberPage(
+      sortBy(platform, item => item.expiredDay),
+      native,
+      this.state.page
+    )
     const {
       data: hostClusters,
       isLoading: isHostLoading,
@@ -245,7 +253,7 @@ class Clusters extends React.Component {
       )
     }
 
-    const _data = sortBy(data, item => item.expiredDay)
+    const _data = data
 
     return (
       <ul className={styles.cards}>
@@ -276,12 +284,16 @@ class Clusters extends React.Component {
             </div>
             {_data.map(item => (
               <ClusterCard
-                key={item.name}
+                key={item.memberKey}
                 data={item}
                 sync={this.isOperation ? this.state.sync : undefined}
-                onEnter={this.enterCluster}
-                isOperation={this.isOperation}
-                itemActions={this.getItemActions(item)}
+                onEnter={() => this.routing.push(item.entry)}
+                isOperation={item.mode === 'native' || this.isOperation}
+                itemActions={
+                  item.mode === 'native'
+                    ? actions(item)
+                    : this.getItemActions(item)
+                }
               />
             ))}
             <div className="text-right margin-t12">
@@ -363,7 +375,9 @@ class Clusters extends React.Component {
           manage={this.isOperation}
           open={this.openNative}
           filters={this.state.filters}
-        />
+        >
+          {(rows, actions) => this.renderList(rows, actions)}
+        </NativeList>
         {this.state.dialog && (
           <NativeDialog
             {...this.state.dialog}
@@ -372,7 +386,6 @@ class Clusters extends React.Component {
             done={this.nativeDone}
           />
         )}
-        {this.renderList()}
       </div>
     )
   }

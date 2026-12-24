@@ -1,10 +1,10 @@
+import { observer } from 'mobx-react'
 import React, { useState, useEffect } from 'react'
-import { Link } from 'react-router-dom'
-import { Button, Icon } from '@kube-design/components'
+import { Button } from '@kube-design/components'
 import { Modal } from 'components/Base'
 import styles from './native.scss'
 
-import { api, nativeCall, nativePath } from './nativeApi'
+import { api, nativeCall } from './nativeApi'
 
 export { nativeCall } from './nativeApi'
 function Summary({ data: c }) {
@@ -330,7 +330,13 @@ export function NativeDialog({ mode, cluster, close, done, legacy }) {
   )
 }
 
-export function NativeList({ version, manage, open, filters }) {
+export const NativeList = observer(function NativeList({
+  version,
+  manage,
+  open,
+  filters,
+  children,
+}) {
   const [rows, set] = useState()
   const [error, fail] = useState('')
   const [retry, refresh] = useState(0)
@@ -363,55 +369,40 @@ export function NativeList({ version, manage, open, filters }) {
     }
     wait('')
   }
-  if (!rows || (!rows.length && !error)) return null
-  const items = rows.filter(
+  const items = (rows || []).filter(
     c => !filters?.alias && c.name.includes(filters?.name || '')
   )
   return (
-    <section className={styles.native}>
-      <h3>原生 Kubernetes · {items.length}</h3>
+    <>
       {error && (
         <p role="alert">
           {error} <button onClick={() => refresh(v => v + 1)}>重试</button>
         </p>
       )}
-      {items.map(c => (
-        <article key={c.uid}>
-          <Icon name="cluster" size={32} />
-          <div>
-            <Link to={nativePath(c.uid)}>
-              <b>{c.name}</b>
-            </Link>
-            <small>{c.endpoint}</small>
-          </div>
-          <div>
-            {c.kubernetesVersion}
-            <small>{c.ready ? `${c.nodeCount} 个节点` : '节点状态未知'}</small>
-          </div>
-          <div>
-            <strong data-ready={c.ready}>
-              {c.ready ? '检测通过' : '检测失败'}
-            </strong>
-            <small>{new Date(c.checkedAt).toLocaleString()}</small>
-          </div>
-          <div className={styles.controls}>
-            <Link to={nativePath(c.uid)}>集群概览</Link>
-            <Link to={nativePath(c.uid, 'pods')}>Pod</Link>
-            <Link to={nativePath(c.uid, 'events')}>集群事件</Link>
-            <button onClick={() => open('detail', c)}>连接详情</button>
-            {manage && (
-              <>
-                <button disabled={!!pending} onClick={() => probe(c)}>
-                  {pending === c.uid ? '检测中…' : '重新检测'}
-                </button>
-                <button onClick={() => open('rotate', c)}>更新凭据</button>
-                <button onClick={() => open('remove', c)}>解除纳管</button>
-              </>
-            )}
-          </div>
-          {c.issue && <p role="alert">{c.issue}</p>}
-        </article>
-      ))}
-    </section>
+      {children(items, c => {
+        const can = action => (c.actions ? c.actions.includes(action) : manage)
+        const action = (key, icon, text, onClick = () => open(key, c)) => ({
+          key,
+          icon,
+          text,
+          onClick,
+        })
+        return [
+          action('detail', 'information', '连接详情'),
+          ...(can('update')
+            ? [
+                action(
+                  'probe',
+                  'refresh',
+                  pending === c.uid ? '检测中…' : '重新检测',
+                  () => !pending && probe(c)
+                ),
+                action('rotate', 'data', '更新凭据'),
+              ]
+            : []),
+          ...(can('delete') ? [action('remove', 'trash', '解除纳管')] : []),
+        ]
+      })}
+    </>
   )
-}
+})

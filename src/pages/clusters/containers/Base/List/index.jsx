@@ -64,6 +64,7 @@ class ClusterLayout extends Component {
       <div className="ks-page">
         <div className="ks-page-side">
           <Selector
+            onNavigate={url => this.routing.push(url)}
             icon={detail.icon}
             value={showNameAndAlias(detail)}
             onChange={this.enterCluster}
