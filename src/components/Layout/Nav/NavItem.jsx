@@ -108,7 +108,10 @@ export default class NavItem extends React.Component {
                     [styles.disabled]: childDisabled,
                   })}
                 >
-                  <Link to={`${prefix}/${child.name}`} disabled={childDisabled}>
+                  <Link
+                    to={child.navPath || `${prefix}/${child.name}`}
+                    disabled={childDisabled}
+                  >
                     {t(child.title)}
                     {childDisabled && this.renderDisabledTip(child)}
                   </Link>
@@ -129,7 +132,7 @@ export default class NavItem extends React.Component {
         })}
       >
         <Link
-          to={`${prefix}/${item.name}`}
+          to={item.navPath || `${prefix}/${item.name}`}
           onClick={onClick}
           disabled={itemDisabled}
         >

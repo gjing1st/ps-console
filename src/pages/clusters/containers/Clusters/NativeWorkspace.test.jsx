@@ -1,7 +1,8 @@
 import React from 'react'
 import { render, unmountComponentAtNode } from 'react-dom'
 import { Simulate, act } from 'react-dom/test-utils'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, Route } from 'react-router-dom'
+import Nav from 'components/Layout/Nav'
 import NativeWorkspace from './NativeWorkspace'
 
 jest.mock('@kube-design/components', () => ({ Icon: () => null }))
@@ -16,7 +17,9 @@ const pod = {
   resourceVersion: '10',
   podReady: true,
 }
+const originalTranslate = global.t
 beforeEach(() => {
+  global.t = key => key
   root = document.createElement('div')
   global.request = {
     get: jest.fn(async (url, params) => {
@@ -28,7 +31,10 @@ beforeEach(() => {
     post: jest.fn(async () => ({ applied: false })),
   }
 })
-afterEach(() => unmountComponentAtNode(root))
+afterEach(() => {
+  unmountComponentAtNode(root)
+  global.t = originalTranslate
+})
 async function show(section, uid = 'test-id') {
   await act(async () => {
     render(
@@ -151,4 +157,96 @@ test.each([
     )
   ).toBe(true)
   expect(root.querySelector('h1').textContent).toBeTruthy()
+})
+
+test('uses the cluster sidebar and preserves namespace across every resource link', async () => {
+  await show('pods')
+  const nav = root.querySelector('.ks-page-side .ks-page-nav')
+  expect(nav.querySelectorAll('ul ul')).toHaveLength(3)
+  const links = Array.from(nav.querySelectorAll('a'), a =>
+    a.getAttribute('href')
+  )
+  expect(new Set(links).size).toBe(18)
+  expect(
+    links.every(
+      href =>
+        href.startsWith('/clusters/native/test-id/') &&
+        href.endsWith('?namespace=alpha')
+    )
+  ).toBe(true)
+  expect(
+    nav.querySelector('a[href="/clusters/native/test-id/pods?namespace=alpha"]')
+      .textContent
+  ).toBe('Pod')
+  expect(
+    root.querySelector('.ks-page-side a[href="/clusters"]').textContent
+  ).toContain('demo-cluster')
+})
+
+test('switching from Pods to storage with the shared menu keeps the selected namespace', async () => {
+  await act(async () => {
+    render(
+      <MemoryRouter
+        initialEntries={['/clusters/native/test-id/pods?namespace=alpha']}
+      >
+        <Route
+          path="/clusters/native/:uid/:section"
+          component={NativeWorkspace}
+        />
+      </MemoryRouter>,
+      root
+    )
+  })
+  const storage = root.querySelector('a[href*="/persistentvolumeclaims?"]')
+  act(() => {
+    Simulate.click(storage.closest('ul').previousElementSibling)
+  })
+  await act(async () => {
+    Simulate.click(storage, { button: 0 })
+  })
+  expect(root.querySelector('h1').textContent).toBe('存储卷声明')
+  expect(
+    request.get.mock.calls.some(
+      ([url, p]) =>
+        url.endsWith('/test-id/resources') &&
+        p.resource === 'persistentvolumeclaims' &&
+        p.namespace === 'alpha'
+    )
+  ).toBe(true)
+})
+test('original member navigation still derives links from the member URL', () => {
+  const url = '/clusters/member-176'
+  const navs = [
+    {
+      cate: 'default',
+      items: [
+        { name: 'overview', title: 'OVERVIEW' },
+        {
+          name: 'app',
+          title: 'APP',
+          children: [{ name: 'pods', title: 'POD_PL' }],
+        },
+      ],
+    },
+  ]
+  const ref = React.createRef()
+  render(
+    <MemoryRouter>
+      <Nav
+        ref={ref}
+        match={{ url }}
+        location={{ pathname: `${url}/pods` }}
+        navs={navs}
+      />
+    </MemoryRouter>,
+    root
+  )
+  expect(ref.current.state.openedNav).toBe('app')
+  expect(
+    Array.from(root.querySelectorAll('a'), a => a.getAttribute('href'))
+  ).toEqual([`${url}/overview`, `${url}/pods`])
+  act(() => {
+    Simulate.click(root.querySelector('li > div'))
+  })
+  expect(ref.current.state.openedNav).toBe('')
 })

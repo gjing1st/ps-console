@@ -1,38 +1,12 @@
 import React, { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
-import { Icon } from '@kube-design/components'
+import Nav from 'components/Layout/Nav'
+import ClusterTitle from '../../components/Selector/ClusterTitle'
 import { nativeCall, api, nativePath } from './nativeApi'
 import Change from './Change'
 import styles from './workspace.scss'
 
 const Terminal = React.lazy(() => import('components/Terminal/terminal'))
-const groups = [
-  ['集群', ['overview', 'nodes', 'namespaces']],
-  [
-    '应用负载',
-    [
-      'deployments',
-      'statefulsets',
-      'daemonsets',
-      'jobs',
-      'cronjobs',
-      'pods',
-      'services',
-      'configmaps',
-    ],
-  ],
-  [
-    '存储与网络',
-    [
-      'persistentvolumeclaims',
-      'persistentvolumes',
-      'storageclasses',
-      'ingresses',
-      'networkpolicies',
-    ],
-  ],
-  ['扩展与运维', ['customresourcedefinitions', 'events']],
-]
 const labels = {
   overview: '集群概览',
   nodes: '节点',
@@ -53,6 +27,49 @@ const labels = {
   customresourcedefinitions: '自定义资源定义',
   events: '事件',
 }
+function nativeNavigation(to) {
+  const leaf = (name, icon) => ({
+    name,
+    title: labels[name],
+    icon,
+    navPath: to(name),
+  })
+  const group = (name, title, icon, keys) => ({
+    name,
+    title,
+    icon,
+    children: keys.map(k => leaf(k)),
+  })
+  return [
+    {
+      cate: 'native',
+      items: [
+        leaf('overview', 'dashboard'),
+        leaf('nodes', 'nodes'),
+        leaf('namespaces', 'project'),
+        group('app-workloads', 'APPLICATION_WORKLOAD_PL', 'appcenter', [
+          'deployments',
+          'statefulsets',
+          'daemonsets',
+          'jobs',
+          'cronjobs',
+          'pods',
+          'services',
+        ]),
+        leaf('configmaps', 'hammer'),
+        group('network', 'NETWORK', 'earth', ['ingresses', 'networkpolicies']),
+        leaf('customresourcedefinitions', 'select'),
+        group('storage', 'STORAGE', 'database', [
+          'persistentvolumeclaims',
+          'persistentvolumes',
+          'storageclasses',
+        ]),
+        leaf('events', 'monitor'),
+      ],
+    },
+  ]
+}
+
 const scope = key =>
   ![
     'nodes',
@@ -729,37 +746,29 @@ export default function NativeWorkspace({ match, location, history }) {
     )
   const properties = { c, kind, ns, to, url, refresh }
   return (
-    <main className={styles.page}>
-      <aside>
-        <Link to="/clusters">← 集群管理</Link>
-        <div className={styles.brand}>
-          <Icon name="cluster" size={30} type="light" />
-          <div>
-            <b>{c.name}</b>
-            <small>原生 Kubernetes</small>
-          </div>
-        </div>
-        {groups.map(([label, keys]) => (
-          <div key={label}>
-            <small>{label}</small>
-            {keys.map(k => (
-              <Link
-                key={k}
-                aria-current={kind === k ? 'page' : undefined}
-                to={to(k)}
-              >
-                {labels[k]}
-              </Link>
-            ))}
-          </div>
-        ))}
-        <Link to="/operations">全部运维集群 →</Link>
-      </aside>
-      <div className={styles.body}>
+    <div className="ks-page">
+      <div className="ks-page-side">
+        <Link
+          to="/clusters"
+          title="返回集群管理"
+          aria-label={`返回集群管理 · ${c.name}`}
+        >
+          <ClusterTitle value={c.name} subtitle="原生 Kubernetes" />
+        </Link>
+        <Nav
+          key={`${uid}/${kind}`}
+          className="ks-page-nav"
+          navs={nativeNavigation(to)}
+          match={{ url: `/clusters/native/${uid}` }}
+          location={{ pathname: `/clusters/native/${uid}/${kind}` }}
+        />
+      </div>
+      <main className={`ks-page-main ${styles.page}`}>
         <header>
           <div>
             <small>
-              {c.name}　/　{c.kubernetesVersion}
+              <Link to="/clusters">集群管理</Link>　/　{c.name}　/　
+              {c.kubernetesVersion}
             </small>
             <h1>{labels[kind]}</h1>
           </div>
@@ -779,6 +788,7 @@ export default function NativeWorkspace({ match, location, history }) {
           {(scope(kind) || kind === 'overview') && (
             <Scope key={uid + ns + kind} {...{ ns, kind, c, history }} />
           )}
+          <Link to="/operations">运维中心</Link>
           <button className={styles.primary} onClick={refresh}>
             刷新
           </button>
@@ -795,7 +805,7 @@ export default function NativeWorkspace({ match, location, history }) {
             <Inventory {...properties} />
           )}
         </div>
-      </div>
-    </main>
+      </main>
+    </div>
   )
 }

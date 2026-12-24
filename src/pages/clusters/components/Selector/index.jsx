@@ -16,13 +16,11 @@
  * along with KubeSphere Console.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-import { Icon } from '@kube-design/components'
-
 import SelectModal from 'clusters/components/Modals/ClusterSelect'
 import PropTypes from 'prop-types'
 import React from 'react'
 
-import styles from './index.scss'
+import ClusterTitle from './ClusterTitle'
 
 export default class Selector extends React.Component {
   static propTypes = {
@@ -63,22 +61,11 @@ export default class Selector extends React.Component {
 
     return (
       <div>
-        <div
-          className={styles.titleWrapper}
+        <ClusterTitle
+          value={value}
+          subtitle={t('CLUSTER')}
           onClick={globals.app.isMultiCluster ? this.showSelect : null}
-        >
-          <div className={styles.icon}>
-            <Icon name="cluster" size={40} type="light" />
-          </div>
-          <div className={styles.text}>
-            {/* <Tooltip content={value}> */}
-            <div className="h6" title={value}>
-              {value}
-            </div>
-            {/* </Tooltip> */}
-            <p>{t('CLUSTER')}</p>
-          </div>
-        </div>
+        />
         <SelectModal
           visible={showSelect}
           onChange={this.handleSelect}

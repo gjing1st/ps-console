@@ -1,62 +1,12 @@
 .page {
-  display: grid;
-  grid-template-columns: 200px minmax(0, 1fr);
-  gap: 28px;
-  max-width: 1680px;
-  margin: 0 auto;
-  padding: 24px 3%;
   color: #243249;
   font-size: 13px;
   line-height: 1.6;
-  aside {
-    max-height: calc(100vh - 134px);
-    overflow: auto;
-    padding-right: 8px;
-    position: sticky;
-    top: 94px;
-  }
-  aside a {
-    display: block;
-    padding: 6px 13px;
-    color: #455a72;
-    border-radius: 6px;
-    font-weight: 500;
-  }
-  aside a:hover,
-  aside a[aria-current] {
-    background: #d8eee9;
-    color: #006a56;
-    font-weight: bold;
-  }
   small,
   dt {
     display: block;
     color: #62748a;
     font-size: 12px;
-  }
-  aside small {
-    margin: 13px 13px 4px;
-  }
-  .brand {
-    margin-top: 10px;
-    color: white;
-    background: #243147;
-    border-radius: 8px;
-    padding: 15px;
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    overflow-wrap: anywhere;
-    b {
-      font-size: 16px;
-    }
-    small {
-      margin: 0;
-      color: #bfd0df;
-    }
-  }
-  .body {
-    min-width: 0;
   }
   header,
   .bar {
@@ -227,22 +177,12 @@
     margin-top: 12px;
   }
   @media (max-width: 1100px) {
-    grid-template-columns: 165px minmax(0, 1fr);
-    gap: 15px;
     .cards,
     dl {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
   }
   @media (max-width: 720px) {
-    display: block;
-    aside {
-      position: static;
-      max-height: 180px;
-    }
-    aside a {
-      display: inline-block;
-    }
     .cards,
     dl {
       grid-template-columns: 1fr;
