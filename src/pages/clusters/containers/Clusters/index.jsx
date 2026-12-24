@@ -338,7 +338,7 @@ class Clusters extends React.Component {
         {this.enabledActions.includes('create') && (
           <Button
             type="control"
-            onClick={this.showAddCluster}
+            onClick={() => this.openNative('add')}
             data-test="cluster-create"
           >
             {t('ADD_CLUSTER')}
