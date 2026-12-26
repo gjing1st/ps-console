@@ -2,6 +2,7 @@ import { observer } from 'mobx-react'
 import React, { useState, useEffect } from 'react'
 import { Button } from '@kube-design/components'
 import { Modal } from 'components/Base'
+import { AccessTemplates } from './NativePermissions'
 import styles from './native.scss'
 
 import { api, nativeCall } from './nativeApi'
@@ -331,6 +332,14 @@ export function NativeDialog({ mode, cluster, close, done, legacy }) {
                 placeholder="粘贴单集群 kubeconfig，使用 HTTPS、内嵌 CA 和令牌或客户端证书"
               />
             </label>
+            {creating && (
+              <details>
+                <summary style={{ cursor: 'pointer', color: '#08765b' }}>
+                  准备接入权限 · 查看只读、运维管理员、集群管理员模板
+                </summary>
+                <AccessTemplates />
+              </details>
+            )}
             {upgrading ? (
               <p>
                 适用于目标已安装磐枢 member 服务的集群。提供同一 API

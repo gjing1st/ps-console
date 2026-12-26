@@ -241,3 +241,17 @@
   color: #5f708a;
   font-size: 12px;
 }
+
+.coverage {
+  margin: 10px 0;
+  color: #52647c;
+  padding: 10px 16px;
+  background: #fff;
+  border-radius: 6px;
+  summary {
+    cursor: pointer;
+  }
+  p {
+    margin-top: 6px;
+  }
+}

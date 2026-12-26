@@ -32,6 +32,12 @@ export function nativeNavigation(to) {
         .map(item => {
           if (!item.children) return leaf(item)
           const children = item.children.map(leaf).filter(Boolean)
+          if (item.name === 'cluster-settings')
+            children.push({
+              name: 'permissions',
+              title: '接入权限',
+              navPath: to('permissions'),
+            })
           if (item.name === 'storage')
             children.splice(1, 0, {
               name: 'persistentvolumes',

@@ -146,6 +146,7 @@ export default class CreateModal extends React.Component {
     return (
       <Code
         ref={this.codeRef}
+        okBtnText={this.props.codeOkBtnText}
         formTemplate={formTemplate}
         onOk={this.handleCode}
         onCancel={onCancel}

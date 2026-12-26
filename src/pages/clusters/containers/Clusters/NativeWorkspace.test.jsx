@@ -165,7 +165,7 @@ test('uses the cluster sidebar and preserves namespace across every resource lin
   const links = Array.from(nav.querySelectorAll('a'), a =>
     a.getAttribute('href')
   )
-  expect(new Set(links).size).toBe(15)
+  expect(new Set(links).size).toBe(16)
   expect(
     links.every(
       href =>
@@ -405,4 +405,35 @@ test('per-object permissions retain a named log grant without granting other ses
   ).toHaveLength(1)
   expect(button('终端')).toBeFalsy()
   expect(button('删除')).toBeFalsy()
+})
+
+test('creation from all projects needs a writable non-system project', async () => {
+  let writable = false
+  request.get.mockImplementation(async (url, p) => {
+    if (!url.endsWith('/resources'))
+      return { items: [{ uid: 'test-id', name: 'east', ready: true }] }
+    if (p.resource === 'namespaces')
+      return { items: [{ name: 'blue' }, { name: 'kube-system' }] }
+    return {
+      items: [],
+      grants: { create: writable || p.namespace === 'kube-system' },
+    }
+  })
+  const display = key =>
+    act(async () => {
+      render(
+        <MemoryRouter key={key}>
+          <NativeWorkspace
+            match={{ params: { uid: 'test-id', section: 'deployments' } }}
+            location={{ search: '?namespace=*' }}
+          />
+        </MemoryRouter>,
+        root
+      )
+    })
+  await display('before')
+  expect(button('创建')).toBeFalsy()
+  writable = true
+  await display('after')
+  expect(button('创建')).toBeTruthy()
 })

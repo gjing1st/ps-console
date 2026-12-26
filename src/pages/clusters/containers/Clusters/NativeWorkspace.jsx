@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
+import { Button, Dropdown, Icon, Menu } from '@kube-design/components'
 import Nav from 'components/Layout/Nav'
 import Banner from 'components/Cards/Banner'
 import BaseTable from 'components/Tables/Base'
@@ -14,9 +15,12 @@ import { useInventory } from './nativeInventory'
 import Change from './Change'
 import styles from './workspace.scss'
 
+const Workload = React.lazy(() => import('./NativeWorkload'))
+const Permissions = React.lazy(() => import('./NativePermissions'))
 const Terminal = React.lazy(() => import('components/Terminal/terminal'))
 const labels = {
   overview: '集群概览',
+  permissions: '接入权限',
   nodes: '节点',
   namespaces: '命名空间',
   deployments: '部署',
@@ -417,11 +421,11 @@ function PodPanel({ url, ns, row, mode }) {
     </>
   )
 }
-function Scale({ url, ns, row, done }) {
+function Scale({ url, ns, row, done, kind }) {
   const [value, change] = useState(String(row.replicas))
   const [busy, wait] = useState(false)
   const [issue, fail] = useState('')
-  const params = { namespace: ns, name: row.name, resource: 'deployments' }
+  const params = { namespace: ns, name: row.name, resource: kind }
   const { result, error } = useData(`${url}/scale`, params)
   async function submit() {
     wait(true)
@@ -559,12 +563,19 @@ function Inventory({ c, kind, url, ns, refresh, history, object, involved }) {
   const [page, changePage] = useState(1)
   const [limit, changeLimit] = useState(10)
   const [sort, order] = useState({})
-  const scoped = scope(kind)
-  const { items, projects, missing, error, loading, grants } = useInventory(
-    url,
-    kind,
-    scoped ? ns : ''
+  const isWorkload = ['deployments', 'daemonsets', 'statefulsets'].includes(
+    kind
   )
+  const scoped = scope(kind)
+  const {
+    items,
+    projects,
+    missing,
+    issues,
+    error,
+    loading,
+    grants,
+  } = useInventory(url, kind, scoped ? ns : '')
   const cols =
     columns[kind] ||
     (['daemonsets', 'statefulsets'].includes(kind)
@@ -576,6 +587,15 @@ function Inventory({ c, kind, url, ns, refresh, history, object, involved }) {
   const panelNS = scoped ? panel?.row.namespace || ns : ''
   const can = (actionName, namespace) =>
     !grants?.[namespace] || !!grants[namespace][actionName]
+  const targets = (ns === '*' ? Object.keys(grants || {}) : [ns]).filter(
+    n => !locked(n) && can('create', n)
+  )
+  const showCreate =
+    action &&
+    !loading &&
+    !error &&
+    kind !== 'nodes' &&
+    (scoped ? targets.length > 0 : can('create', ''))
   const rows = items.filter(
     r =>
       (!object || r.name === object) &&
@@ -616,6 +636,49 @@ function Inventory({ c, kind, url, ns, refresh, history, object, involved }) {
       row.grants ? !!row.grants[verb] : can(verb, row.namespace || '')
     const rowNS = row.namespace || ''
     const system = scoped && locked(rowNS)
+    if (isWorkload) {
+      if (system) return '系统保护'
+      const edit = allowed('get') && allowed('update')
+      const choices = [
+        ...(edit
+          ? [
+              ['编辑', 'pen'],
+              ['编辑 YAML', 'code'],
+            ]
+          : []),
+        ...(kind !== 'daemonsets' && allowed('scale')
+          ? [['扩缩容', 'scaling']]
+          : []),
+        ...(edit ? [['重新部署', 'refresh']] : []),
+        ...(edit && allowed('history') ? [['回滚', 'timed-task']] : []),
+        ...(allowed('delete') ? [['删除', 'trash']] : []),
+      ]
+      if (!choices.length) return '只读'
+      const menu = (
+        <Menu
+          onClick={(event, mode) => {
+            if (mode === '删除') open({ mode, verb: 'delete', row })
+            else open({ mode, row, workload: mode !== '扩缩容' })
+          }}
+        >
+          {choices.map(([title, icon]) => (
+            <Menu.MenuItem key={title}>
+              <Icon name={icon} /> {title}
+            </Menu.MenuItem>
+          ))}
+        </Menu>
+      )
+      return (
+        <Dropdown content={menu} trigger="click" placement="bottomRight">
+          <Button
+            aria-label={`${row.name} 更多操作`}
+            data-test="workload-actions"
+            icon="more"
+            type="flat"
+          />
+        </Dropdown>
+      )
+    }
     return (
       <span className={styles.actions}>
         {kind === 'namespaces' ? (
@@ -637,8 +700,6 @@ function Inventory({ c, kind, url, ns, refresh, history, object, involved }) {
               </>
             )}
           </>
-        ) : kind === 'deployments' && allowed('scale') && !system ? (
-          <button onClick={() => open({ mode: '扩缩容', row })}>扩缩容</button>
         ) : null}
         {system ||
         (kind === 'namespaces' &&
@@ -767,6 +828,17 @@ function Inventory({ c, kind, url, ns, refresh, history, object, involved }) {
     scoped || events ? (
       <div className={styles.filter}>
         <ProjectFilter {...{ projects, c, ns, kind, history }} />
+        {isWorkload && (
+          <Link
+            to={`${nativePath(
+              c.uid,
+              'permissions',
+              ns === '*' ? 'default' : ns
+            )}&resource=${kind}`}
+          >
+            权限检测
+          </Link>
+        )}
         {events && (
           <label>
             <input
@@ -785,7 +857,20 @@ function Inventory({ c, kind, url, ns, refresh, history, object, involved }) {
     ) : null
   return (
     <>
-      {panel && (
+      {panel?.workload && (
+        <React.Suspense fallback={<p>正在加载工作负载向导…</p>}>
+          <Workload
+            kind={kind}
+            cluster={c.name}
+            url={url}
+            targets={panel.row.uid ? [panel.row.namespace] : targets}
+            panel={panel}
+            close={() => open(null)}
+            done={refresh}
+          />
+        </React.Suspense>
+      )}
+      {panel && !panel.workload && (
         <section className={`${styles.page} ${styles.panel}`} ref={panelRef}>
           <div className={styles.bar}>
             <h3>
@@ -794,7 +879,26 @@ function Inventory({ c, kind, url, ns, refresh, history, object, involved }) {
             </h3>
             <button onClick={() => open(null)}>关闭</button>
           </div>
-          {panel.mode === '资源详情' ? (
+          {panel.pick ? (
+            <select
+              aria-label="目标项目"
+              defaultValue=""
+              onChange={e =>
+                open({
+                  mode: '创建',
+                  verb: 'create',
+                  row: { namespace: e.target.value },
+                })
+              }
+            >
+              <option disabled value="">
+                选择目标项目
+              </option>
+              {targets.map(n => (
+                <option key={n}>{n}</option>
+              ))}
+            </select>
+          ) : panel.mode === '资源详情' ? (
             <ResourceSummary {...{ c, kind, cols, ns, row: panel.row }} />
           ) : panel.verb ? (
             <Change
@@ -809,7 +913,7 @@ function Inventory({ c, kind, url, ns, refresh, history, object, involved }) {
           ) : panel.mode === '扩缩容' ? (
             <Scale
               key={panel.row.uid}
-              {...{ url, ns: panelNS, row: panel.row, done: refresh }}
+              {...{ url, ns: panelNS, row: panel.row, done: refresh, kind }}
             />
           ) : (
             <PodPanel
@@ -826,8 +930,30 @@ function Inventory({ c, kind, url, ns, refresh, history, object, involved }) {
         </p>
       )}
       {missing?.length > 0 && (
-        <p className={styles.notice} role="status">
-          以下项目无权访问或读取失败，未计入列表：{missing.join('、')}
+        <details className={styles.coverage} role="status">
+          <summary>
+            已隐藏 {missing.length} 个无权访问或读取失败的项目 · 查看详情
+          </summary>
+          {missing.map(n => (
+            <p key={n}>
+              {n} · {issues[n]}
+            </p>
+          ))}
+        </details>
+      )}
+      {isWorkload && !loading && !error && !targets.length && (
+        <p className={styles.coverage}>
+          {locked(ns) ? '系统项目受保护' : '当前范围内没有可创建工作负载的项目'}{' '}
+          ·{' '}
+          <Link
+            to={`${nativePath(
+              c.uid,
+              'permissions',
+              ns === '*' ? 'default' : ns
+            )}&resource=${kind}`}
+          >
+            检查平台权限和接入凭据
+          </Link>
         </p>
       )}
       {(object || involved) && (
@@ -863,15 +989,17 @@ function Inventory({ c, kind, url, ns, refresh, history, object, involved }) {
             ? '没有匹配结果'
             : '暂无资源'
         }
-        createText="创建 YAML"
+        createText={isWorkload ? '创建' : '创建 YAML'}
         onCreate={
-          action &&
-          !loading &&
-          !error &&
-          can('create', scoped ? ns : '') &&
-          kind !== 'nodes' &&
-          (!scoped || (!locked(ns) && ns !== '*'))
-            ? () => open({ mode: '创建', verb: 'create', row: {} })
+          showCreate
+            ? () =>
+                open(
+                  isWorkload
+                    ? { mode: `创建${labels[kind]}`, row: {}, workload: true }
+                    : ns === '*'
+                    ? { mode: '选择目标项目', row: {}, pick: true }
+                    : { mode: '创建', verb: 'create', row: {} }
+                )
             : undefined
         }
       />
@@ -1020,6 +1148,14 @@ export default function NativeWorkspace({ match, location, history }) {
             <div className={styles.page}>
               <Overview {...properties} />
             </div>
+          ) : kind === 'permissions' ? (
+            <React.Suspense fallback={<p>加载权限信息…</p>}>
+              <Permissions
+                url={url}
+                ns={ns}
+                resource={params.get('resource')}
+              />
+            </React.Suspense>
           ) : (
             <Inventory {...properties} />
           )}

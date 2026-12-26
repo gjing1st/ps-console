@@ -8,6 +8,7 @@ export function useInventory(url, kind, namespace) {
   useEffect(() => {
     let active = true
     const grants = {}
+    const issues = {}
     async function list(resource, ns) {
       const items = []
       let token = ''
@@ -49,6 +50,7 @@ export function useInventory(url, kind, namespace) {
           } catch (e) {
             if (!all || e.status === 401) throw e
             missing.push(ns)
+            issues[ns] = e.message
           }
         }
       }
@@ -56,7 +58,16 @@ export function useInventory(url, kind, namespace) {
       await Promise.all(
         Array.from({ length: Math.min(3, targets.length) }, next)
       )
-      if (active) set({ projects, items: rows, missing, grants })
+      if (active)
+        set({
+          projects: all
+            ? projects.filter(p => !missing.includes(p.name))
+            : projects,
+          items: rows,
+          missing,
+          issues,
+          grants,
+        })
     }
     load().catch(e => {
       if (active) set(old => ({ ...old, loading: false, error: e.message }))
