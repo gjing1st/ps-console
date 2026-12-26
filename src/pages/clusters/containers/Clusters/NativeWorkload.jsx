@@ -6,7 +6,7 @@ import CreateModal from 'components/Modals/Create'
 import { nativeCall } from './nativeApi'
 import NativeContainers from './NativeContainers'
 import NativeStorage from './NativeStorage'
-import { validateContainers, validateStorage } from './nativePod'
+import { allContainers, validateContainers, validateStorage } from './nativePod'
 import styles from './workload.scss'
 
 const kinds = {
@@ -158,7 +158,7 @@ function stage(index) {
             )}
             <NativeContainers
               pod={spec}
-              save={v => change(`${pod}.containers`, v)}
+              save={v => change(pod, v)}
               active={active}
               choose={choose}
             />
@@ -356,7 +356,7 @@ export default function NativeWorkload({
               预检通过 · {cluster} / {preview.namespace} / {preview.name}
             </p>
             <p>
-              {preview.payload.manifest.spec.template.spec.containers
+              {allContainers(preview.payload.manifest.spec.template.spec)
                 .map(x => x.image)
                 .join('、')}
             </p>

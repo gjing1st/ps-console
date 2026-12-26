@@ -39,6 +39,7 @@ const PROBE_RADIO_CONFIG = [
 @observer
 export default class ProbeForm extends React.Component {
   static propTypes = {
+    allowGrpc: PropTypes.bool,
     className: PropTypes.string,
     componentType: PropTypes.string,
     data: PropTypes.object,
@@ -67,6 +68,7 @@ export default class ProbeForm extends React.Component {
   get checkerType() {
     const { data } = this.props
 
+    if (this.props.allowGrpc && data.grpc) return 'grpc'
     if ('exec' in data) return 'command'
 
     if ('tcpSocket' in data) return 'tcp'
@@ -80,7 +82,13 @@ export default class ProbeForm extends React.Component {
       ...formData,
     }
 
+    if (checkerType !== 'grpc') delete data.grpc
     switch (checkerType) {
+      case 'grpc':
+        delete data.httpGet
+        delete data.exec
+        delete data.tcpSocket
+        break
       default:
       case 'http': {
         delete data.tcpSocket
@@ -125,14 +133,19 @@ export default class ProbeForm extends React.Component {
         <div className={classNames(styles.radioGroup, 'probe-radio-group')}>
           <RadioGroup
             mode="button"
-            buttonWidth={150}
+            buttonWidth={this.props.allowGrpc ? 112 : 150}
             value={checkerType}
             onChange={this.handleTypeChange}
             size="small"
           >
             {PROBE_RADIO_CONFIG.map(item => (
-              <RadioButton value={item.value}>{t(item.desc)}</RadioButton>
+              <RadioButton key={item.value} value={item.value}>
+                {t(item.desc)}
+              </RadioButton>
             ))}
+            {this.props.allowGrpc && (
+              <RadioButton value="grpc">gRPC</RadioButton>
+            )}
           </RadioGroup>
         </div>
         <Form ref={this.formRef} type="inner" data={formData}>

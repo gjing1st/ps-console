@@ -69,14 +69,9 @@ export default function NativeStorage({ pod, claims = [], save }) {
         const kind = sourceType(v)
         const key = sourceKeys[kind]
         const template = i >= volumes.length
-        const mounts = containers.flatMap(c =>
-          (c.volumeMounts || [])
-            .filter(m => m.name === v.name)
-            .map(m => ({ ...m, containerName: c.name }))
+        const complex = containers.some(c =>
+          c.volumeDevices?.some(d => d.name === v.name)
         )
-        const complex =
-          new Set(mounts.map(m => m.containerName)).size !== mounts.length ||
-          containers.some(c => c.volumeDevices?.some(d => d.name === v.name))
         return (
           <section key={v.name}>
             <div className={styles.check}>
@@ -133,13 +128,46 @@ export default function NativeStorage({ pod, claims = [], save }) {
             {complex || (!template && !kind) ? (
               <small>此卷包含高级设置，保留原配置，请通过 YAML 编辑。</small>
             ) : (
-              <MountInput
-                containers={containers}
-                value={mounts}
-                onChange={values =>
-                  change(volumes, updateMounts(pod, v.name, values))
-                }
-              />
+              containers.map(c => {
+                const rows = (c.volumeMounts || []).filter(
+                  m => m.name === v.name
+                )
+                const update = (items, position) =>
+                  change(volumes, updateMounts(pod, v.name, items, position))
+                return (
+                  <div key={c.name} className={styles.mounts}>
+                    {(rows.length ? rows : [null]).map((m, j) => (
+                      <div key={`${rows.length}-${j}`}>
+                        <MountInput
+                          containers={[c]}
+                          value={m ? [{ ...m, containerName: c.name }] : []}
+                          onChange={items => update(items, j)}
+                        />
+                      </div>
+                    ))}
+                    {rows.length > 0 && (
+                      <Button
+                        icon="add"
+                        aria-label={`${c.name} 添加挂载路径`}
+                        onClick={() =>
+                          update(
+                            [
+                              {
+                                containerName: c.name,
+                                mountPath: '',
+                                readOnly: rows[0].readOnly || false,
+                              },
+                            ],
+                            rows.length
+                          )
+                        }
+                      >
+                        添加挂载路径
+                      </Button>
+                    )}
+                  </div>
+                )
+              })
             )}
           </section>
         )

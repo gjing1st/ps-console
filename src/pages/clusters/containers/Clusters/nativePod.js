@@ -21,6 +21,14 @@ export function validateContainers(p) {
     seen.add(c.name)
     if (typeof c.image !== 'string' || !c.image.trim())
       return `${c.name} 缺少镜像`
+    for (const key of ['readinessProbe', 'startupProbe', 'livenessProbe']) {
+      const grpc = c[key]?.grpc
+      if (
+        grpc &&
+        (!Number.isInteger(grpc.port) || grpc.port < 1 || grpc.port > 65535)
+      )
+        return `${c.name} 的 gRPC 端口应为 1 至 65535`
+    }
     const names = new Set()
     for (const e of c.env || []) {
       if (!e.name || e.name.includes('=') || names.has(e.name))
@@ -55,15 +63,23 @@ export function validateStorage(p, claims = []) {
       if (!seen.has(m.name)) return `${c.name} 引用了不存在的卷 ${m.name}`
       if (!m.mountPath?.startsWith('/') || paths.has(m.mountPath))
         return `${c.name} 需要不重复的绝对挂载路径`
+      if (
+        m.subPath &&
+        (m.subPath.startsWith('/') ||
+          m.subPath.split('/').includes('..') ||
+          m.subPathExpr)
+      )
+        return `${c.name} 的子路径应为相对路径，不能包含上级目录或与子路径表达式同时使用`
       paths.add(m.mountPath)
     }
   }
 }
-export function updateMounts(p, name, values) {
+export function updateMounts(p, name, values, occurrence = 0) {
   return allContainers(p).map(c => {
     const item = values.find(v => v.containerName === c.name)
     const prev = c.volumeMounts || []
-    const i = prev.findIndex(m => m.name === name)
+    let index = 0
+    const i = prev.findIndex(m => m.name === name && index++ === occurrence)
     if (!item) return c
     const mounts = prev.slice()
     if (item.readOnly === 'null') {

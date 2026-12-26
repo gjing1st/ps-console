@@ -119,20 +119,16 @@ function Checks({ c, set, active, choose }) {
           : value?.tcpSocket
           ? `TCP · ${value.tcpSocket.port}`
           : value?.grpc
-          ? `gRPC · ${value.grpc.port}`
+          ? `gRPC · ${value.grpc.port} ${value.grpc.service || ''}`
           : '执行命令'
         return (
           <div key={k}>
             <div className={styles.check}>
               <strong>{probes[k]}</strong>
               <small>{value ? summary : '未配置'}</small>
-              {value?.grpc ? (
-                <small>通过 YAML 编辑</small>
-              ) : (
-                <Button disabled={!!active} onClick={() => choose(k)}>
-                  {(value ? '编辑' : '添加') + probes[k]}
-                </Button>
-              )}
+              <Button disabled={!!active} onClick={() => choose(k)}>
+                {(value ? '编辑' : '添加') + probes[k]}
+              </Button>
               {value && (
                 <Button
                   disabled={!!active}
@@ -144,6 +140,7 @@ function Checks({ c, set, active, choose }) {
             </div>
             {active === k && (
               <ProbeForm
+                allowGrpc
                 probType={k}
                 data={value}
                 onCancel={() => choose('')}
@@ -161,43 +158,92 @@ function Checks({ c, set, active, choose }) {
 }
 export default function NativeContainers({ pod, save, active, choose }) {
   const [idx, select] = useState(0)
-  const list = pod.containers
+  const [group, switchGroup] = useState('containers')
+  const init = group === 'initContainers'
+  const list = pod[group] || []
   const current = Math.min(idx, list.length - 1)
   const c = list[current]
+  const replace = items => save({ ...pod, [group]: items })
   const set = (k, v) =>
-    save(list.map((x, i) => (i === current ? { ...x, [k]: v } : x)))
+    replace(list.map((x, i) => (i === current ? { ...x, [k]: v } : x)))
   const ports = c.ports || []
+  function move(offset) {
+    const reordered = list.slice()
+    reordered.splice(current, 1)
+    reordered.splice(current + offset, 0, c)
+    replace(reordered)
+    select(current + offset)
+  }
   return (
     <div className={styles.editor}>
-      <div className={styles.tabs}>
-        {list.map((x, i) => (
-          <Button
-            key={i}
-            disabled={!!active}
-            type={current === i ? 'control' : 'default'}
-            onClick={() => select(i)}
-          >
-            {x.name || '未命名容器'}
-          </Button>
-        ))}
-        <Button
-          disabled={!!active}
-          icon="add"
-          onClick={() => {
-            save([
-              ...list,
-              { name: '', image: '', imagePullPolicy: 'IfNotPresent' },
-            ])
-            select(list.length)
-          }}
-        >
-          添加容器
-        </Button>
-        {list.length > 1 && (
+      {['containers', 'initContainers'].map(key => {
+        const items = pod[key] || []
+        const isInit = key === 'initContainers'
+        return (
+          <div key={key} className={styles.tabs}>
+            <strong>{isInit ? '初始化容器' : '普通容器'}</strong>
+            {items.map((x, i) => (
+              <Button
+                key={i}
+                disabled={!!active}
+                type={group === key && current === i ? 'control' : 'default'}
+                onClick={() => {
+                  switchGroup(key)
+                  select(i)
+                }}
+              >
+                {isInit ? `${i + 1}. ` : ''}
+                {x.name || '未命名容器'}
+              </Button>
+            ))}
+            <Button
+              disabled={!!active}
+              icon="add"
+              onClick={() => {
+                save({
+                  ...pod,
+                  [key]: [
+                    ...items,
+                    { name: '', image: '', imagePullPolicy: 'IfNotPresent' },
+                  ],
+                })
+                switchGroup(key)
+                select(items.length)
+              }}
+            >
+              {isInit ? '添加初始化容器' : '添加容器'}
+            </Button>
+          </div>
+        )
+      })}
+      <div className={styles.row}>
+        {init && (
+          <>
+            <small>
+              {c.restartPolicy === 'Always'
+                ? '常驻初始化容器（Always）'
+                : '按编号依次执行，成功结束后启动后续容器。'}
+            </small>
+            <Button
+              disabled={!!active || current === 0}
+              onClick={() => move(-1)}
+            >
+              前移
+            </Button>
+            <Button
+              disabled={!!active || current === list.length - 1}
+              onClick={() => move(1)}
+            >
+              后移
+            </Button>
+          </>
+        )}
+        {(init || list.length > 1) && (
           <Button
             disabled={!!active}
             onClick={() => {
-              save(list.filter((_, i) => i !== current))
+              replace(list.filter((_, i) => i !== current))
+              if (list.length === 1) switchGroup('containers')
               select(0)
             }}
           >
@@ -205,7 +251,7 @@ export default function NativeContainers({ pod, save, active, choose }) {
           </Button>
         )}
       </div>
-      <div key={current}>
+      <div key={group + current}>
         <div className={styles.row}>
           <label>
             容器名称
@@ -299,7 +345,9 @@ export default function NativeContainers({ pod, save, active, choose }) {
             />
           ))}
         </section>
-        <Checks c={c} set={set} active={active} choose={choose} />
+        {(!init || c.restartPolicy === 'Always') && (
+          <Checks c={c} set={set} active={active} choose={choose} />
+        )}
       </div>
     </div>
   )

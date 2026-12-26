@@ -73,3 +73,13 @@
     }
   }
 }
+
+.mounts {
+  margin: 10px 0;
+  > div {
+    margin-bottom: 6px;
+  }
+  > button {
+    margin: 2px 0 6px;
+  }
+}

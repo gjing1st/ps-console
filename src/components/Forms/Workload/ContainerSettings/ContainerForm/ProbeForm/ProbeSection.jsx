@@ -39,6 +39,29 @@ export default memo(function ProbeSection({ checkerType }) {
   ]
 
   switch (checkerType) {
+    case 'grpc':
+      return (
+        <div key="grpc">
+          <Form.Item
+            label="gRPC 端口"
+            rules={[{ required: true, message: '请输入数字端口' }]}
+          >
+            <NumberInput
+              name="grpc.port"
+              defaultValue={50051}
+              min={1}
+              max={65535}
+              integer
+            />
+          </Form.Item>
+          <Form.Item
+            label="服务名称"
+            desc="可选，留空检查服务整体状态。目标需实现 gRPC 健康检查协议。"
+          >
+            <Input name="grpc.service" placeholder="例如 native.test" />
+          </Form.Item>
+        </div>
+      )
     case 'command':
       return (
         <Form.Item
