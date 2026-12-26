@@ -67,6 +67,7 @@ export default class Card extends Component {
                   })}
                 </Tag>
               )}
+              {data.nativeUID && <Tag>原生成员</Tag>}
               {data.isHost && <Tag type="warning">{t('HOST_CLUSTER')}</Tag>}
             </>
           </span>

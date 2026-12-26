@@ -76,3 +76,15 @@
     max-height: 240px;
   }
 }
+
+.advanced {
+  background: white;
+  padding: 24px;
+  .fields {
+    padding: 0;
+  }
+  [role='alert'] {
+    color: #a53527;
+    margin-top: 10px;
+  }
+}

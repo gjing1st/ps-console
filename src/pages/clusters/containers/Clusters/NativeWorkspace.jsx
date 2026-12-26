@@ -1043,6 +1043,14 @@ export default function NativeWorkspace({ match, location, history }) {
   const [tick, reload] = useState(0)
   const { result, error } = useData(api, {}, tick)
   const c = result?.items?.find(r => r.uid === uid)
+  useEffect(() => {
+    if (c?.ready && typeof globals !== 'undefined')
+      globals.app?.cacheHistory?.(nativePath(uid), {
+        type: 'Cluster',
+        name: c.name,
+        nativeUID: uid,
+      })
+  }, [uid, c?.ready, c?.name])
   const refresh = () => reload(v => v + 1)
   const to = k => nativePath(uid, k, ns)
   const url = `${api}/${uid}`

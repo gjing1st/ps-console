@@ -10,9 +10,20 @@ function centerTarget(pathname, center) {
 export const operationsTarget = pathname => centerTarget(pathname, 'operations')
 export const computeTarget = pathname => centerTarget(pathname, 'compute')
 
-export function visibleHistory(items, names) {
+export function visibleHistory(items, names, native = []) {
   return items.filter(item => {
-    if (!item || !item.url || !item.type) return false
+    if (!item || typeof item.url !== 'string' || !item.url || !item.type)
+      return false
+    if (item.nativeUID || item.url.startsWith('/clusters/native/'))
+      return (
+        item.type === 'Cluster' &&
+        native.some(
+          m =>
+            m.uid === item.nativeUID &&
+            m.name === item.name &&
+            m.entry === item.url
+        )
+      )
     const match = item.url.match(/(?:^|\/)clusters\/([^/?#]+)/)
     if (
       item.type === 'Cluster' &&

@@ -37,3 +37,22 @@ test('separate inaccessible, missing and unavailable', () => {
   expect(clusterIssue({ status: 403 })).toContain('无权')
   expect(clusterIssue({ status: 500 })).toContain('重试')
 })
+
+test('native history must match a currently granted UID and route', () => {
+  const row = {
+    uid: 'id',
+    name: 'bare',
+    entry: '/clusters/native/id/overview?namespace=default',
+  }
+  const item = {
+    url: row.entry,
+    name: row.name,
+    nativeUID: row.uid,
+    type: 'Cluster',
+  }
+  expect(visibleHistory([item], ['native'])).toEqual([])
+  expect(visibleHistory([item], [], [row])).toEqual([item])
+  expect(visibleHistory([{ ...item, url: `${item.url}x` }], [], [row])).toEqual(
+    []
+  )
+})

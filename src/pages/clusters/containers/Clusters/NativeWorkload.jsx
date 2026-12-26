@@ -4,6 +4,9 @@ import { Button, Notify } from '@kube-design/components'
 import { Modal } from 'components/Base'
 import CreateModal from 'components/Modals/Create'
 import { nativeCall } from './nativeApi'
+import NativeContainers from './NativeContainers'
+import NativeStorage from './NativeStorage'
+import { validateContainers, validateStorage } from './nativePod'
 import styles from './workload.scss'
 
 const kinds = {
@@ -13,7 +16,7 @@ const kinds = {
 }
 const valid = s => /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/.test(s)
 const pod = 'spec.template.spec'
-const first = `${pod}.containers[0]`
+
 function initial(kind, namespace) {
   return {
     apiVersion: 'apps/v1',
@@ -38,8 +41,11 @@ function stage(index) {
   return function Fields({ formRef, formTemplate, module, targets, editing }) {
     const data = formTemplate[kinds[module]]
     const [error, fail] = useState('')
+    const [active, choose] = useState('')
+    const spec = get(data, pod)
     const [, draw] = useState(0)
     const change = (path, value) => {
+      fail('')
       set(data, path, value)
       if (path === 'metadata.name') {
         set(data, 'spec.selector.matchLabels.app', value)
@@ -59,22 +65,21 @@ function stage(index) {
           return fail(
             '请选择允许写入的项目，填写有效名称（小写字母、数字或连字符，最长 63 位）'
           )
-        if (
-          index === 1 &&
-          (!valid(get(data, `${first}.name`)) ||
-            typeof get(data, `${first}.image`) !== 'string' ||
-            !get(data, `${first}.image`).trim() ||
-            (module !== 'daemonsets' &&
-              (!Number.isInteger(data.spec.replicas) ||
-                data.spec.replicas < 0)))
-        )
-          return fail('请填写有效的容器名称、镜像和副本数')
-        if (
-          index === 2 &&
-          managed &&
-          !String(mount[0].mountPath || '').startsWith('/')
-        )
-          return fail('请填写绝对挂载路径')
+        if (!spec?.containers?.length) return fail('请在 YAML 中补全容器')
+        if (index === 1) {
+          if (active) return fail('请先保存或取消正在编辑的健康检查')
+          if (
+            module !== 'daemonsets' &&
+            (!Number.isInteger(data.spec.replicas) || data.spec.replicas < 0)
+          )
+            return fail('请填写有效副本数')
+          const reason = validateContainers(spec)
+          if (reason) return fail(reason)
+        }
+        if (index === 2) {
+          const reason = validateStorage(spec, data.spec.volumeClaimTemplates)
+          if (reason) return fail(reason)
+        }
         next()
       },
     }))
@@ -107,17 +112,10 @@ function stage(index) {
         />
       </label>
     )
-    const volume = get(data, `${pod}.volumes`, [])
-    const mount = get(data, `${first}.volumeMounts`, [])
-    const custom = volume.length > 0 || mount.length > 0
-    const managed =
-      volume.length === 1 &&
-      mount.length === 1 &&
-      volume[0].name === 'scratch' &&
-      volume[0].emptyDir &&
-      mount[0].name === 'scratch'
     return (
-      <div className={styles.fields}>
+      <div
+        className={index === 1 || index === 2 ? styles.advanced : styles.fields}
+      >
         {index === 0 && (
           <>
             <label>
@@ -153,64 +151,25 @@ function stage(index) {
         )}
         {index === 1 && (
           <>
-            {module !== 'daemonsets' &&
-              field('容器组副本数量', 'spec.replicas', '', 'number')}
-            {field('容器名称', `${first}.name`)}
-            {field('容器镜像', `${first}.image`, '例如 nginx:1.27')}
-            <label>
-              镜像拉取策略
-              <select
-                value={get(data, `${first}.imagePullPolicy`, 'IfNotPresent')}
-                onChange={e =>
-                  change(`${first}.imagePullPolicy`, e.target.value)
-                }
-              >
-                {['IfNotPresent', 'Always', 'Never'].map(s => (
-                  <option key={s}>{s}</option>
-                ))}
-              </select>
-            </label>
-            <small>
-              表单编辑第一个容器。多容器、环境变量、探针等可通过编辑 YAML 设置。
-            </small>
+            {module !== 'daemonsets' && (
+              <div className={styles.fields}>
+                {field('容器组副本数量', 'spec.replicas', '', 'number')}
+              </div>
+            )}
+            <NativeContainers
+              pod={spec}
+              save={v => change(`${pod}.containers`, v)}
+              active={active}
+              choose={choose}
+            />
           </>
         )}
         {index === 2 && (
-          <>
-            <h4>存储卷</h4>
-            {custom && !managed ? (
-              <p>已有挂载配置将保留，请在 YAML 中管理。</p>
-            ) : (
-              <>
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={!!managed}
-                    onChange={e => {
-                      change(
-                        `${pod}.volumes`,
-                        e.target.checked
-                          ? [{ name: 'scratch', emptyDir: {} }]
-                          : []
-                      )
-                      change(
-                        `${first}.volumeMounts`,
-                        e.target.checked
-                          ? [{ name: 'scratch', mountPath: '/data' }]
-                          : []
-                      )
-                    }}
-                  />{' '}
-                  挂载临时卷（emptyDir）
-                </label>
-                {managed &&
-                  field('挂载路径', `${first}.volumeMounts[0].mountPath`)}
-                <small>
-                  临时数据随容器组删除。持久卷声明可在 YAML 中设置。
-                </small>
-              </>
-            )}
-          </>
+          <NativeStorage
+            pod={spec}
+            claims={data.spec.volumeClaimTemplates}
+            save={v => change(pod, v)}
+          />
         )}
         {index === 3 && (
           <>

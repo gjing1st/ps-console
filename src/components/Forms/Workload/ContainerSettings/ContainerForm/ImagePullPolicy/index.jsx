@@ -55,6 +55,14 @@ export default class ImagePullPolicy extends React.Component {
   }
 
   render() {
+    if (this.props.onChange)
+      return (
+        <TypeSelect
+          value={this.props.value}
+          onChange={this.props.onChange}
+          options={this.getImagePullPolicyOptions()}
+        />
+      )
     return (
       <Form.Item>
         <TypeSelect
